@@ -234,3 +234,24 @@ def arc_radius_box(r_actual, L=BOX[0], W=BOX[1], H=BOX[2]):
     c = (R, H - R)
     m = (c[0] - R / math.sqrt(2), c[1] + R / math.sqrt(2))
     return filleted_box(R, L, W, H, corner=[("arc", (R, H), m, (0.0, H - R))])
+
+
+def wedge_prism(alpha, r=None, L=BOX[0], W=BOX[1], H=BOX[2]):
+    """Prism whose front-top edge (along x through (0, H) in (y, z)) has
+    interior angle ``alpha`` between the top face and a sloped front face.
+    With ``r`` the edge is rounded by the exact tangent arc."""
+    fy, fz = math.cos(alpha), -math.sin(alpha)  # down the front face from the edge
+    yb = H * math.cos(alpha) / math.sin(alpha)
+    if r is None:
+        corner = [("line", (W, H), (0.0, H)), ("line", (0.0, H), (yb, 0.0))]
+    else:
+        d = r / math.tan(alpha / 2)
+        b = (1 + fy, fz)
+        nb = math.hypot(*b)
+        b = (b[0] / nb, b[1] / nb)
+        c = (b[0] * r / math.sin(alpha / 2), H + b[1] * r / math.sin(alpha / 2))
+        mid = (c[0] - r * b[0], c[1] - r * b[1])
+        p_front = (d * fy, H + d * fz)
+        corner = [("line", (W, H), (d, H)), ("arc", (d, H), mid, p_front), ("line", p_front, (yb, 0.0))]
+    segs = [("line", (yb, 0.0), (W, 0.0)), ("line", (W, 0.0), (W, H)), *corner]
+    return profile_prism(segs, L)
