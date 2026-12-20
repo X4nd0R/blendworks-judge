@@ -66,7 +66,7 @@ Save that last SHA. It's your `BASELINE_REF`.
 ### F. Server prep (SSH to the droplet)
 11. Service user (no login shell), Docker access, config dir:
 ```
-sudo adduser --system --group --home /srv/blendworks blendworks
+sudo adduser --system --group --home /opt/blendworks blendworks
 ```
 ```
 sudo usermod -aG docker blendworks
@@ -158,17 +158,17 @@ sudo nano /etc/blendworks/pipeline.env
    - `BASELINE_REF=<sha from Phase 0 step 2>`
    - `TOLERANCES_SHA256=<output of the next command>`
 ```
-sha256sum /srv/blendworks/judge/judge/tolerances.toml
+sha256sum /opt/blendworks/judge/judge/tolerances.toml
 ```
 5. First runs (one at a time; the baseline build is the slow one):
 ```
-sudo -u blendworks /srv/blendworks/judge/pipeline/bin/bw baseline
+sudo -u blendworks /opt/blendworks/judge/pipeline/bin/bw baseline
 ```
 ```
-sudo -u blendworks /srv/blendworks/judge/pipeline/bin/bw build-cache
+sudo -u blendworks /opt/blendworks/judge/pipeline/bin/bw build-cache
 ```
 ```
-sudo -u blendworks /srv/blendworks/judge/pipeline/bin/bw visible-pack
+sudo -u blendworks /opt/blendworks/judge/pipeline/bin/bw visible-pack
 ```
 ```
 sudo systemctl enable --now blendworks.timer

@@ -25,7 +25,7 @@ An agent can merge whatever it wants on GitHub. **Nothing changes in scoring unt
 ├── pipeline.env          # pins + settings (root:blendworks 640)
 ├── token-kernel          # fine-grained token, kernel repo (blendworks 600)
 └── token-judge           # fine-grained token, judge repo, read-only (blendworks 600)
-/srv/blendworks/
+/opt/blendworks/
 ├── judge/                # git checkout of blendworks-judge at JUDGE_REF (incl. corpus/hidden)
 ├── ccache-seed/          # ccache from the BASELINE build (read-only to PR builds)
 ├── work/<sha>/           # per-PR: source, build, runner bundle, outputs (deleted after 7 days)
