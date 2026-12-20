@@ -114,3 +114,74 @@ def test_filleted_box_distance_is_exact_near_the_arc():
     Q = c + (r + s)[:, None] * bis
     d = distance_to_model(Q, m)
     assert np.max(np.abs(d - np.abs(s))) < 1e-10
+
+
+# ---- fast paths must agree with OCCT and with brute force -----------------
+
+
+@pytest.mark.parametrize("mirror", [False, True])
+def test_analytic_curve_fast_paths_match_occt(mirror):
+    """Line/circle edges and pcurves are evaluated in numpy from their
+    parameters; compare against the OCCT adaptors on a part full of
+    circles, rotated and optionally mirrored."""
+    from OCP.gp import gp_Ax2 as Ax2
+    from fixtures.builders import turned_part
+
+    t = rotation()
+    if mirror:
+        m = gp_Trsf()
+        m.SetMirror(Ax2(gp_Pnt(1, 2, 3), gp_Dir(0.3, -1, 0.2)))
+        t = m.Multiplied(t)
+    model = BrepModel(transformed(turned_part(concave_r=2.0, convex_r=1.0), t))
+    n_fast = 0
+    for e in model.edges:
+        if e.degenerated or e._analytic is None:
+            continue
+        n_fast += 1
+        ts = np.linspace(e.t0, e.t1, 17)
+        fast = e.eval_d2(ts)
+        spec, e._analytic = e._analytic, None
+        slow = e.eval_d2(ts)
+        e._analytic = spec
+        for a, b in zip(fast, slow):
+            assert np.abs(a - b).max() < 1e-12
+    for f in model.faces:
+        for bc in f.boundary:
+            if bc._analytic is None:
+                continue
+            n_fast += 1
+            ts = np.linspace(bc.t0, bc.t1, 17)
+            fast = bc.eval_uv(ts)
+            spec, bc._analytic = bc._analytic, None
+            slow = bc.eval_uv(ts)
+            bc._analytic = spec
+            for a, b in zip(fast, slow):
+                assert np.abs(a - b).max() < 1e-12
+    assert n_fast > 20
+
+
+def test_pruned_polygon_routines_match_brute_force():
+    from judge.geom.polygon import point_polyline_distance, points_in_segments_evenodd
+
+    rng = np.random.default_rng(7)
+    t = np.linspace(0, 2 * np.pi, 3001)
+    loop = np.column_stack([np.cos(t) + 0.3 * np.cos(5 * t), np.sin(t)])
+    sq = np.array([[-2, -2], [2, -2], [2, 2], [-2, 2], [-2, -2]], float)
+    a = np.vstack([loop[:-1], sq[:-1]])
+    b = np.vstack([loop[1:], sq[1:]])
+    pts = np.vstack([rng.uniform(-2.5, 2.5, (4000, 2)), loop[::7] + 1e-12, [[0.0, 2.0], [0.0, -2.0]]])
+    # brute force crossing number
+    py, px = pts[:, 1:2], pts[:, :1]
+    straddle = (a[:, 1] > py) != (b[:, 1] > py)
+    with np.errstate(divide="ignore", invalid="ignore"):
+        xint = a[:, 0] + (py - a[:, 1]) * (b[:, 0] - a[:, 0]) / (b[:, 1] - a[:, 1])
+    brute = ((straddle & (px < xint)).sum(1) % 2) == 1
+    assert np.array_equal(points_in_segments_evenodd(pts, a, b), brute)
+
+    curve = np.column_stack([np.cos(t) * (1 + 0.2 * np.sin(7 * t)), np.sin(t), 0.3 * np.sin(3 * t)])
+    Q = np.vstack([rng.uniform(-2, 2, (1500, 3)), curve[::11] + rng.normal(0, 1e-3, (len(curve[::11]), 3))])
+    A, AB = curve[:-1], curve[1:] - curve[:-1]
+    w = np.clip(((Q[:, None] - A[None]) * AB[None]).sum(-1) / (AB * AB).sum(1)[None], 0, 1)
+    dd = np.linalg.norm(Q[:, None] - (A[None] + w[..., None] * AB[None]), axis=-1)
+    d, _ = point_polyline_distance(Q, curve, t)
+    assert np.array_equal(d, dd.min(1))

@@ -14,5 +14,5 @@ kept in its own module so it is easy to audit.
 imports OCP.
 """
 
-from judge.brep.model import BrepModel, EdgeView, FaceView, load_model  # noqa: F401
+from judge.brep.model import BrepModel, EdgeView, FaceView, MalformedShapeError, load_model  # noqa: F401
 from judge.brep.io import read_brep, write_brep  # noqa: F401
