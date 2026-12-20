@@ -1,0 +1,274 @@
+"""Untrimmed surfaces in plain numpy: evaluation and closest-point projection.
+
+Parametrisations follow OCCT's conventions exactly (so (u, v) produced here
+can be tested against a face's trimming loops, which are OCCT pcurves), but
+every formula below is written out independently and cross-checked against
+OCCT evaluation in ``tests/test_geom_surfaces.py``.
+
+Frames come from the surface's gp_Ax3: ``loc``, ``X``, ``Y``, ``Z``. An Ax3 can
+be left-handed (Y = -(Z x X)), so Y is always taken as given, never rebuilt.
+
+Natural normal = Su x Sv. A face's outward normal flips this when the face is
+REVERSED in its shell; that is handled by ``FaceView``, not here.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from typing import Callable
+
+import numpy as np
+
+TWO_PI = 2.0 * np.pi
+
+
+def _cs(u):
+    return np.cos(u)[:, None], np.sin(u)[:, None]
+
+
+def _as2(u, v):
+    u = np.atleast_1d(np.asarray(u, dtype=float))
+    v = np.atleast_1d(np.asarray(v, dtype=float))
+    u, v = np.broadcast_arrays(u, v)
+    return u.ravel(), v.ravel()
+
+
+@dataclass(frozen=True)
+class Frame:
+    loc: np.ndarray
+    X: np.ndarray
+    Y: np.ndarray
+    Z: np.ndarray
+
+    def local(self, P):
+        d = np.asarray(P, dtype=float).reshape(-1, 3) - self.loc
+        return d @ self.X, d @ self.Y, d @ self.Z
+
+
+class Surface:
+    kind: str = "abstract"
+    u_period: float | None = None
+    v_period: float | None = None
+
+    def eval(self, u, v):  # -> P, Su, Sv, each (n, 3)
+        raise NotImplementedError
+
+    def project(self, P):  # -> u, v, foot (n,3), dist (n,)
+        raise NotImplementedError
+
+    def point(self, u, v):
+        return self.eval(u, v)[0]
+
+
+@dataclass(frozen=True)
+class PlaneSurf(Surface):
+    f: Frame
+    kind = "plane"
+
+    def eval(self, u, v):
+        u, v = _as2(u, v)
+        f = self.f
+        P = f.loc + u[:, None] * f.X + v[:, None] * f.Y
+        n = len(u)
+        return P, np.tile(f.X, (n, 1)), np.tile(f.Y, (n, 1))
+
+    def project(self, P):
+        x, y, _ = self.f.local(P)
+        foot = self.eval(x, y)[0]
+        return x, y, foot, np.linalg.norm(np.asarray(P).reshape(-1, 3) - foot, axis=1)
+
+
+@dataclass(frozen=True)
+class CylinderSurf(Surface):
+    f: Frame
+    R: float
+    kind = "cylinder"
+    u_period = TWO_PI
+
+    def eval(self, u, v):
+        u, v = _as2(u, v)
+        f = self.f
+        c, s = _cs(u)
+        radial = c * f.X + s * f.Y
+        P = f.loc + self.R * radial + v[:, None] * f.Z
+        Su = self.R * (-s * f.X + c * f.Y)
+        Sv = np.tile(f.Z, (len(u), 1))
+        return P, Su, Sv
+
+    def project(self, P):
+        x, y, z = self.f.local(P)
+        u = np.arctan2(y, x)
+        foot = self.eval(u, z)[0]
+        return u, z, foot, np.linalg.norm(np.asarray(P).reshape(-1, 3) - foot, axis=1)
+
+
+@dataclass(frozen=True)
+class ConeSurf(Surface):
+    """S(u,v) = loc + (R + v sin a)(cos u X + sin u Y) + v cos a Z."""
+
+    f: Frame
+    R: float
+    alpha: float
+    kind = "cone"
+    u_period = TWO_PI
+
+    def eval(self, u, v):
+        u, v = _as2(u, v)
+        f = self.f
+        c, s = _cs(u)
+        sa, ca = np.sin(self.alpha), np.cos(self.alpha)
+        radial = c * f.X + s * f.Y
+        rho = (self.R + v * sa)[:, None]
+        P = f.loc + rho * radial + (v * ca)[:, None] * f.Z
+        Su = rho * (-s * f.X + c * f.Y)
+        Sv = sa * radial + ca * f.Z
+        return P, Su, Sv
+
+    def project(self, P):
+        x, y, z = self.f.local(P)
+        rho = np.hypot(x, y)
+        th = np.arctan2(y, x)
+        sa, ca = np.sin(self.alpha), np.cos(self.alpha)
+        # Generator in the half-plane at angle th: (R + t sa, t ca).
+        t1 = (rho - self.R) * sa + z * ca
+        d1 = np.hypot(rho - (self.R + t1 * sa), z - t1 * ca)
+        # Generator of the opposite half-plane (angle th + pi), seen in the
+        # same (rho, z) coordinates: (-(R + t sa), t ca).
+        t2 = -(rho + self.R) * sa + z * ca
+        d2 = np.hypot(rho + (self.R + t2 * sa), z - t2 * ca)
+        use2 = d2 < d1
+        u = np.where(use2, th + np.pi, th)
+        v = np.where(use2, t2, t1)
+        foot = self.eval(u, v)[0]
+        return u, v, foot, np.linalg.norm(np.asarray(P).reshape(-1, 3) - foot, axis=1)
+
+
+@dataclass(frozen=True)
+class SphereSurf(Surface):
+    f: Frame
+    R: float
+    kind = "sphere"
+    u_period = TWO_PI
+
+    def eval(self, u, v):
+        u, v = _as2(u, v)
+        f = self.f
+        c, s = _cs(u)
+        cv, sv = np.cos(v)[:, None], np.sin(v)[:, None]
+        radial = c * f.X + s * f.Y
+        P = f.loc + self.R * (cv * radial + sv * f.Z)
+        Su = self.R * cv * (-s * f.X + c * f.Y)
+        Sv = self.R * (-sv * radial + cv * f.Z)
+        return P, Su, Sv
+
+    def project(self, P):
+        x, y, z = self.f.local(P)
+        u = np.arctan2(y, x)
+        v = np.arctan2(z, np.hypot(x, y))
+        foot = self.eval(u, v)[0]
+        return u, v, foot, np.linalg.norm(np.asarray(P).reshape(-1, 3) - foot, axis=1)
+
+
+@dataclass(frozen=True)
+class TorusSurf(Surface):
+    """S(u,v) = loc + (R + r cos v)(cos u X + sin u Y) + r sin v Z."""
+
+    f: Frame
+    R: float
+    r: float
+    kind = "torus"
+    u_period = TWO_PI
+    v_period = TWO_PI
+
+    def eval(self, u, v):
+        u, v = _as2(u, v)
+        f = self.f
+        c, s = _cs(u)
+        cv, sv = np.cos(v)[:, None], np.sin(v)[:, None]
+        radial = c * f.X + s * f.Y
+        P = f.loc + (self.R + self.r * cv) * radial + self.r * sv * f.Z
+        Su = (self.R + self.r * cv) * (-s * f.X + c * f.Y)
+        Sv = self.r * (-sv * radial + cv * f.Z)
+        return P, Su, Sv
+
+    def project(self, P):
+        x, y, z = self.f.local(P)
+        u = np.arctan2(y, x)
+        v = np.arctan2(z, np.hypot(x, y) - self.R)
+        foot = self.eval(u, v)[0]
+        return u, v, foot, np.linalg.norm(np.asarray(P).reshape(-1, 3) - foot, axis=1)
+
+
+@dataclass
+class SampledSurf(Surface):
+    """Any other surface (B-spline, offset, revolution, ...).
+
+    Only point/derivative *evaluation* comes from outside (``eval_fn``); the
+    closest-point search is our own: nearest seed on a grid, then
+    Gauss-Newton on |S(u,v) - p|^2, clamped to the parameter domain.
+    """
+
+    eval_fn: Callable[[np.ndarray, np.ndarray], tuple]
+    u_range: tuple[float, float]
+    v_range: tuple[float, float]
+    u_period: float | None = None
+    v_period: float | None = None
+    kind: str = "sampled"
+    seed_n: int = 41
+    _seeds: tuple | None = field(default=None, repr=False)
+
+    def eval(self, u, v):
+        u, v = _as2(u, v)
+        return self.eval_fn(u, v)
+
+    def _seed_grid(self):
+        if self._seeds is None:
+            us = np.linspace(*self.u_range, self.seed_n)
+            vs = np.linspace(*self.v_range, self.seed_n)
+            U, V = np.meshgrid(us, vs, indexing="ij")
+            U, V = U.ravel(), V.ravel()
+            self._seeds = (U, V, self.eval(U, V)[0])
+        return self._seeds
+
+    def _clamp(self, u, v):
+        if self.u_period is None:
+            u = np.clip(u, *self.u_range)
+        if self.v_period is None:
+            v = np.clip(v, *self.v_range)
+        return u, v
+
+    def project(self, P, iters: int = 40):
+        P = np.asarray(P, dtype=float).reshape(-1, 3)
+        U, V, S = self._seed_grid()
+        # nearest seed (chunked to bound memory)
+        idx = np.empty(len(P), dtype=int)
+        for a in range(0, len(P), 512):
+            d2 = ((P[a : a + 512, None, :] - S[None, :, :]) ** 2).sum(-1)
+            idx[a : a + 512] = d2.argmin(1)
+        u, v = U[idx].copy(), V[idx].copy()
+        for _ in range(iters):
+            X, Su, Sv = self.eval(u, v)
+            r = X - P
+            a11 = (Su * Su).sum(1)
+            a12 = (Su * Sv).sum(1)
+            a22 = (Sv * Sv).sum(1)
+            b1 = -(Su * r).sum(1)
+            b2 = -(Sv * r).sum(1)
+            det = a11 * a22 - a12 * a12
+            ok = np.abs(det) > 1e-300
+            du = np.where(ok, (b1 * a22 - b2 * a12) / np.where(ok, det, 1), 0.0)
+            dv = np.where(ok, (a11 * b2 - a12 * b1) / np.where(ok, det, 1), 0.0)
+            u, v = self._clamp(u + du, v + dv)
+            if np.max(np.abs(du)) + np.max(np.abs(dv)) < 1e-15:
+                break
+        foot = self.eval(u, v)[0]
+        return u, v, foot, np.linalg.norm(P - foot, axis=1)
+
+
+def unit_normals(Su, Sv):
+    n = np.cross(Su, Sv)
+    norm = np.linalg.norm(n, axis=1)
+    out = np.zeros_like(n)
+    good = norm > 0
+    out[good] = n[good] / norm[good, None]
+    return out, norm

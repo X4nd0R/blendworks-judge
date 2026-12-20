@@ -1,0 +1,8 @@
+# Pinned to what the bw-judge cloud environment resolved on 2026-12-20.
+# bw-judge (the scoring image) must install exactly these.
+cadquery-ocp==8.0.1.1.0
+numpy==2.5.3
+trimesh==5.2.5
+manifold3d==4.0.0
+hypothesis==6.177.1
+pytest==9.1.1
