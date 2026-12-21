@@ -243,11 +243,11 @@ All with `meta_tol` slack. Nothing here reads the result beyond the sample's pos
 
 The spec gives F5 no tolerance. We use `meta_tol` (1e-5, "geometric sameness" in M1–M3). **Decision (2026-12-21):** accepted for now. **Follow-up:** add a named F5 key to `tolerances.toml` so it can be pinned separately from `meta_tol`. As with D-15, that belongs to the calibration task on its own branch, with justification, approved by Xandor.
 
-### D-32 F6: constant-radius tangent blend is the scored radius check; F1 is diagnostic (decided by Xandor after the oracle review, H4; details proposed)
+### D-32 F6: constant-radius tangent blend is the scored radius check; F1 is diagnostic (decided by Xandor after the oracle review, H4; family rule settled 2026-12-21)
 
 **Why.** The spec's F1 is the true rolling-ball envelope. The review measured that stock OCCT's blend is not that surface wherever the angle between the supports varies along the edge (tilted cylinder: 1.2e-2 mm by F1's measure), although it is tangent to both supports and has circular sections. With F1 scored, every such family fails by definition and the hidden-set pass rate there cannot move. Decision: score "constant-radius tangent blend", keep F1 running and reported.
 
-**The definition, and nothing else.** A constant-radius tangent blend is a surface made of circular cross-sections of radius `r`, each tangent to both support faces. A cross-section needs a plane. Two choices satisfy the definition, and F6 accepts a sample that fits either:
+**The definition, and nothing else.** A constant-radius tangent blend is a surface made of circular cross-sections of radius `r`, each tangent to both support faces. A cross-section needs a plane. Two choices satisfy the definition. F6 accepts either, and **each blend face must fit one of them throughout** (below):
 
 1. **Edge-normal sections.** Take the plane `Π` through the sample normal to the base edge (the station). `Π` cuts the two untrimmed supports in two planar curves, the traces. The section is the circle of radius `r` in `Π` tangent to both traces, on the solid's side for a convex edge and the air side for a concave one. With `x_i` the tangency point on trace `i` and `m_i` the trace's outward unit normal in `Π` (the support normal with its along-edge component removed):
 
@@ -256,7 +256,9 @@ The spec gives F5 no tolerance. We use `meta_tol` (1e-5, "geometric sameness" in
    Six equations for `x_1, x_2`, solved by Newton from a start that uses the base only (`blend_math.section_circle`). The sample `p` passes if `| |p − C| − r | ≤ radius_tol` **and** the angle between the surface normal's in-plane part and the radial direction `s·(p − C)` is `≤ angle_tol`. The first is a pure distance in mm; the second is in radians. (F1's single residual mixes the two, review H4 point 2.)
 2. **Rolling ball.** F1's test on the sample: the ball centre `p − s·r·n` is `r` from both supports. Its sections are circles in planes normal to the ball-centre curve. It is also what a ball trapped in a corner leaves behind, so the sphere patch where three equal fillets meet passes here and only here.
 
-A new face passes if every one of its ≥ 2,000 samples fits one family for one of its nearby requested edges. As in F1, a new face near no requested edge fails, and every requested edge needs a verified face. Where the supports' angle is constant along the edge the two families are the same surface, so every F1 known-good is an F6 known-good.
+**One family per face (Xandor, 2026-12-21).** A new face passes if *all* of its ≥ 2,000 samples pass the rolling-ball test, or *all* of them pass the edge-normal test (each against one of the face's nearby requested edges). A face whose samples each fit some family, but not all the same one, fails and is reported with `mixed: true`: two correct surfaces stitched together inside one face are not one blend. Different faces of the same result may use different families, which is what edge-normal fillets meeting in a corner sphere look like. The decision is made in `fillet.blend_face_fit`; the rolling-ball test runs first and the section test only if it doesn't pass the whole face, so a rolling-ball face reports its section fit as not measured.
+
+As in F1, a new face near no requested edge fails, and every requested edge needs a verified face. Where the supports' angle is constant along the edge the two families are the same surface, so every F1 known-good is an F6 known-good.
 
 A swept family of such circles is automatically tangent to both supports along its contact curves (its tangent plane there is spanned by the circle's tangent and the contact curve's tangent, both in the support's tangent plane). F2 checks that on the result's actual seams; F6 does not repeat it. Example: an arc tilted 1e-3 rad is 2e-6 mm from the ideal surface and passes F6; its kink fails F2.
 
@@ -265,6 +267,7 @@ A swept family of such circles is automatically tangent to both supports along i
 **Fixtures.**
 - Known-good, all exact by construction: the F1 set (box edge, rotated, turned part concave and convex, 3-edge corner, 60° and 120° wedges, concave L-bracket, parallel mixed radii), plus **`twisted_wedge`**: a straight edge between the plane `z = 0` and a twisted ruled face, wedge angle from 62° to 113°. With `h = tan(angle/2)` linear along the edge, the edge-normal blend (centre `(r/h, r)` in each section) is an exact rational Bézier patch, written down and sewn into a solid with no fillet algorithm. F6 passes at 5e-11 mm / 3e-11 rad; F2 at 1e-15; **F1 fails at 2e-2 mm**, as it must: this surface is not a ball envelope. The solver's centre matches the closed form to 5e-11.
 - Known-bad: radius off by 0.1 % (box and twisted wedge), half radius, arc tilted 0.01 rad, chamfer, sharp edge left, the H1 parabola. Resolution: radius error 2e-6 relative passes, 2e-5 fails.
+- Known-bad for the one-family rule: on the twisted wedge base, samples of the exact edge-normal blend together with samples of the true ball envelope (ball centres on the centre curve from `blend_math.ball_centre_near`, points on the arc between the contacts, radial normals). Each set alone passes as its own family; the envelope set misses the edge-normal sections by ~1e-2 mm and vice versa; the two together, every sample correct for some family, fail as `mixed`. This is tested at the sample level (`blend_face_fit`). There is no B-rep fixture of a mixed face: it would need the ball envelope on a varying-angle edge as an exact surface, and it isn't one.
 
 **What stock OCCT measures (cadquery-ocp 8.0.1; reported, not tuned to).**
 
@@ -276,12 +279,11 @@ A swept family of such circles is automatically tangent to both supports along i
 | Square pyramid, 4 edges at the apex, r = 1.5 | 3.2e-2 fail | apex patch fits neither family (0.48 mm) | fail |
 | `twisted_wedge` base, r = 2 | n/a | surface is within 4.2e-6 mm of the exact edge-normal blend, **but the solid comes back invalid** (V1, V2 fail, negative volume) | fail |
 
-So stock OCCT builds the edge-normal family, to about 1e-5 mm where it approximates. Two consequences for calibration: `radius_tol = 1e-5` sits right at stock OCCT's approximation error on free-form blends (9.4e-6 against 1e-5 is a coin flip, review H4 point 3), and the free-form cases belong in the calibration set.
+So stock OCCT builds the edge-normal family, to about 1e-5 mm where it approximates. Its blend faces fit that family throughout (every sample), so the one-family rule changes none of these verdicts. Two consequences for calibration: `radius_tol = 1e-5` sits right at stock OCCT's approximation error on free-form blends (9.4e-6 against 1e-5 is a coin flip, review H4 point 3), and the free-form cases belong in the calibration set.
 
 **F1 diagnostic.** `judge/score/roles.py` holds the table: `DIAGNOSTIC_CHECKS = {"F1"}`, everything else scored. `case_passes(results)` ignores diagnostic checks and raises if a scored check is missing. F1 stays in `SPEC_IDS`, so `all_checks()` still runs it and its verdict tells the reader which family a kernel builds. The table is code, not case data: a case or a runner can't change a check's role.
 
 **Open, for Xandor.**
-- *Both families or edge-normal only?* Accepting the rolling ball means a kernel that builds the spec's original definition is not punished, and corner spheres need it anyway. The cost: a result may mix the two families sample by sample. They are both radius-`r` tangent blends and differ by ~1e-3 mm on these parts, so I see no way to pass a wrong result with it, but it is wider than "what OCCT does". Restricting to edge-normal away from corners is a small change if wanted.
 - *Past the end of a free-form edge.* A line or circle is extended as itself, so a fillet running out through a slanted face still has stations. A B-spline edge has no natural extension; samples beyond its ends are tested by the rolling-ball family only. Strict, possibly a false fail for an edge-normal blend there. No fixture yet.
 - *Cost.* F6 needs about 40 projections per face and edge against F1's 2: 3.5 s for a face on a B-spline support, 10 ms on planes. The solver is capped at 25 iterations (legitimate cases need ≤ 5) so junk can't run it up.
 - *Spec.* `02_JUDGE_SPEC.md` §3B needs an F6 row and a note on F1's role.
@@ -401,7 +403,6 @@ That's 3 extra runner invocations per multi-edge case (2 per single-edge case), 
 | Named F5 key in `tolerances.toml` (now borrows `meta_tol`) | D-22 | Same as above |
 | Named V5 key in `tolerances.toml` (now borrows `seam_tol`) | D-31 | Same as above |
 | Add F6 and F1's diagnostic role to `02_JUDGE_SPEC.md` §3B | D-32 | Xandor |
-| F6: both section families, or edge-normal only away from corners | D-32 | Xandor |
 | Free-form stock cases in the calibration set; `radius_tol` vs stock OCCT's ~1e-5 approximation error | D-32, review H4 | Phase 1 calibration task |
 | Scorer uses `judge.score.roles.case_passes` (F1 reported, not scored) | D-32 | J2/J3 |
 | Add V5 to `02_JUDGE_SPEC.md` §3A | D-31 | Xandor |

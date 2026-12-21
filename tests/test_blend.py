@@ -2,9 +2,10 @@
 
 Definition under test: the blend is made of circular cross-sections of
 radius r, each tangent to both support faces. Two section families satisfy
-it, and F6 accepts either: sections normal to the base edge, and the rolling
-ball (sections normal to the ball-centre curve). They coincide when the
-angle between the supports is constant along the edge.
+it: sections normal to the base edge, and the rolling ball (sections normal
+to the ball-centre curve). F6 accepts either, but each blend face must fit
+one family throughout. They coincide when the angle between the supports is
+constant along the edge.
 
 The fixture that separates them is ``twisted_wedge``: its angle varies along
 a straight edge and its blend is written down exactly from the edge-normal
@@ -48,6 +49,7 @@ from fixtures.builders import (
 from fixtures.cases import context, fillet_case, groups_case
 from judge.checks.base import FAIL, NA, PASS, run_check
 from judge.checks.blend_math import ball_centre_near, edge_stations, section_circle
+from judge.checks.fillet import EDGE_NORMAL, ROLLING_BALL, blend_face_fit
 from judge.checks.fillet_analysis import classify
 from occt_ref import occt_fillet
 
@@ -109,8 +111,8 @@ def test_twisted_wedge_is_the_edge_normal_blend_and_not_a_ball_envelope():
     # Tangent to both supports to rounding: it is a genuine tangent blend.
     assert res["F2"].measured["max_angle"] < 1e-12
     (face,) = res["F6"].measured["new_faces"]
-    assert face["fit_neither"] == 0
-    assert face["fit_edge_normal_section"] > 0.99 * face["samples"]  # the ball fits a stray sample or two
+    assert face["family"] == "edge_normal_section" and face["fit_edge_normal_section"] == face["samples"]
+    assert face["fit_rolling_ball"] < 0.01 * face["samples"]  # the ball fits a stray sample or two
     # The rolling-ball test rejects it by three orders of magnitude over tolerance.
     assert res["F1"].status == FAIL
     assert res["F1"].measured["max_residual"] > 1e-2
@@ -201,11 +203,75 @@ def test_f6_is_na_for_infeasible_cases():
 
 
 def test_f1_pass_implies_f6_pass_on_every_known_good_of_f1():
-    # F6's acceptance set contains F1's: F6 = F1's test or the edge-normal test, per sample.
+    # F6's acceptance set contains F1's: a face that passes F1's test throughout is a rolling-ball face.
     for name, kw in GOOD.items():
         ctx = ctx_for(**kw)
         if run_check("F1", ctx).status == PASS:
             assert run_check("F6", ctx).status == PASS, name
+
+
+# ---- one family per face ------------------------------------------------------------
+
+
+def _twisted_samples():
+    """On the twisted wedge base: samples of the exact edge-normal blend
+    (from the fixture's face) and samples of the true rolling-ball envelope
+    (ball centres on the centre curve, points on the arc between the two
+    contacts, normal radial). The two surfaces are different there."""
+    ctx = twisted_ctx(twisted_wedge(RT))
+    an = classify(ctx)
+    (e,) = an.edges
+    f1, f2 = ctx.base.faces[e.supports[0]], ctx.base.faces[e.supports[1]]
+    _, Ps, Ns = ctx.result.faces[an.new_faces[0].face].sample(n_min=600)
+    xs = np.linspace(3.0, TWISTED["L"] - 3.0, 40)
+    c, n1, n2, ok = ball_centre_near(f1, f2, e.convexity, RT, np.column_stack([xs, 0 * xs, 0 * xs]))
+    assert ok.all()
+    Pb, Nb = [], []
+    for t in np.linspace(0.1, 0.9, 9):
+        u = (1 - t) * n1 + t * n2
+        u /= np.linalg.norm(u, axis=1)[:, None]
+        Pb.append(c + e.convexity * RT * u)
+        Nb.append(u)
+    return ctx, an.edges, (Ps, Ns), (np.concatenate(Pb), np.concatenate(Nb))
+
+
+def test_each_blend_face_must_fit_one_family_throughout():
+    ctx, edges, (Ps, Ns), (Pb, Nb) = _twisted_samples()
+    tol = ctx.tol
+    fit = lambda P, N: blend_face_fit(ctx.base, edges, [0], P, N, tol.radius_tol, tol.angle_tol)  # noqa: E731
+    # Each surface alone is a blend of its own family...
+    sec, ball = fit(Ps, Ns), fit(Pb, Nb)
+    assert sec["family"] == EDGE_NORMAL and sec["fit_edge_normal_section"] == sec["samples"]
+    assert ball["family"] == ROLLING_BALL and ball["ball_max_residual"] < 1e-8
+    # ...and each fails the other family's test nearly everywhere, so the pair is a real mix.
+    assert sec["fit_rolling_ball"] < 0.01 * sec["samples"]
+    # A face made of both, every sample correct for *some* family, is not one blend.
+    mixed = fit(np.concatenate([Ps, Pb]), np.concatenate([Ns, Nb]))
+    assert mixed["family"] is None and mixed["mixed"] is True
+    assert mixed["fit_neither"] == 0
+    assert mixed["fit_rolling_ball"] >= len(Pb) and mixed["fit_edge_normal_section"] >= len(Ps)
+    assert mixed["fit_edge_normal_section"] < mixed["samples"] and mixed["fit_rolling_ball"] < mixed["samples"]
+
+
+def test_envelope_samples_do_not_fit_the_edge_normal_sections():
+    # The other half of "the pair is a real mix": on this base the true ball
+    # envelope is not an edge-normal blend, by about 1e-2 mm.
+    from judge.checks.fillet import _section_residuals
+
+    ctx, edges, _, (Pb, Nb) = _twisted_samples()
+    pos, _, ok = _section_residuals(ctx.base, edges[0], Pb, Nb)
+    assert ok.all() and np.median(pos) > 1e-4 and pos.max() > 1e-3
+    assert np.mean(pos <= ctx.tol.radius_tol) < 0.05
+
+
+def test_f6_reports_the_family_of_every_face_and_faces_may_differ_in_family():
+    res = f6(**GOOD["twisted_wedge"])
+    assert [f["family"] for f in res.measured["new_faces"]] == [EDGE_NORMAL]
+    res = f6(**GOOD["corner_3_edges"])
+    assert [f["family"] for f in res.measured["new_faces"]] == [ROLLING_BALL] * 4
+    assert all(f["fit_edge_normal_section"] is None for f in res.measured["new_faces"])  # not measured, not zero
+    bad = f6(arc_radius_box(1.001 * R))
+    assert bad.measured["failed"][0]["family"] is None and bad.measured["failed"][0]["mixed"] is False
 
 
 # ---- what stock OCCT does (recorded, never tuned to) -------------------------------
@@ -221,6 +287,7 @@ def test_stock_occt_on_a_varying_angle_edge_is_edge_normal_not_rolling_ball():
     (face,) = [f for f in f6_.measured["new_faces"]]
     assert face["fit_rolling_ball"] < 0.05 * face["samples"]
     assert face["section_max_radius_residual"] < 1e-4 and face["section_max_normal_angle"] < 1e-4
+    assert face["fit_neither"] < 0.05 * face["samples"]  # it is the edge-normal family, to OCCT's accuracy
 
 
 # ---- the section solver ------------------------------------------------------------
