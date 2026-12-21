@@ -223,7 +223,7 @@
           "role": "scored",
           "max_radius_residual": 0.0,
           "max_normal_angle": 0.0,
-          "message": "1 new face(s) are not a radius-r tangent blend"
+          "message": "1 new face(s) do not fit one radius-r tangent blend family throughout"
         },
         "A1": {
           "status": "n/a",
@@ -309,7 +309,7 @@
           "role": "scored",
           "max_radius_residual": 0.0,
           "max_normal_angle": 0.0,
-          "message": "1 new face(s) are not a radius-r tangent blend"
+          "message": "1 new face(s) do not fit one radius-r tangent blend family throughout"
         },
         "A1": {
           "status": "n/a",
@@ -477,7 +477,7 @@
           "role": "scored",
           "max_radius_residual": 4.25e-06,
           "max_normal_angle": 2.55e-06,
-          "message": "5 new face(s) are not a radius-r tangent blend"
+          "message": "5 new face(s) do not fit one radius-r tangent blend family throughout"
         },
         "A1": {
           "status": "n/a",

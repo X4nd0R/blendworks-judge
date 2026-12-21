@@ -3,7 +3,7 @@
 **Status:** pre-Atlas. Failure Atlas v1 (J3) is built from a baseline run over the generated corpus. This file records what turned up by hand during the oracle review (`docs/oracle-review.md`) and the fixes that followed, so nothing is lost before the generator exists.
 
 **Stock kernel:** cadquery-ocp 8.0.1.1.0, `BRepFilletAPI_MakeFillet`, in-process.
-**Judge:** the commit this file is in. Checks V1–V5, F1–F6, A1, M1–M3; F1 is diagnostic (`docs/judge-design.md` D-32).
+**Judge:** the commit this file is in. Checks V1–V5, F1–F6, A1, M1–M3; F1 is diagnostic, and F6 requires each blend face to fit one family throughout (`docs/judge-design.md` D-32).
 **Tolerances:** `judge/tolerances.toml` as locked (1e-5 mm, 1e-4 rad). Nothing here was tuned to make a result pass or fail.
 **Numbers:** `atlas/review-stock-occt.json`, written by `python tools/freeze_review_cases.py --measure`. `pytest -m corpus tests/test_corpus_review_cases.py` re-runs stock OCCT and compares every status.
 
@@ -33,7 +33,7 @@ V5 (edge ends on vertices) passes everywhere a solid comes back, worst 6e-13, wh
 
 **`rv-twisted-wedge-r2`: a valid base, an invalid result.** The base is the review's twisted wedge: a straight edge between a plane and a twisted ruled face, wedge angle 62° to 113° (`tests/fixtures/builders.py::twisted_wedge`). It passes V1–V5. Stock OCCT's blend *surface* is right: within 4.2e-6 mm of the exact edge-normal blend. But the solid it is delivered in fails OCCT's own `BRepCheck_Analyzer` (V1), has 4 edges not shared properly (V2) and integrates to a negative volume (V4). Same outcome at r = 0.5, 1 and 3, after `ShapeFix_Shape` on the base, and with the base converted to NURBS. Caveat: the base is sewn from hand-written Bézier patches, which is unusual input; it is nevertheless valid by every check we have, OCCT's included.
 
-**`rv-thin-box-touching-fillets-r4`: a feasible case refused.** Box 40 × 8 × 20, r = 4 on the front-top edge and on the right-back vertical edge. The two fillets meet in exactly one point on the top-right edge, which is consumed entirely. A valid result exists: built exactly (intersection of two rounded prisms), it passes V1–V5, F1 and F3–F6 (F2 trips on review finding M1, a Judge issue). Stock OCCT reports not done. At width 8.5 stock OCCT succeeds. This is a boundary case; if "exactly touching" should count as `infeasible` instead, the case needs re-labelling, and that is the same open question as review M4.
+**`rv-thin-box-touching-fillets-r4`: a feasible case refused.** Box 40 × 8 × 20, r = 4 on the front-top edge and on the right-back vertical edge. The two fillets meet in exactly one point on the top-right edge, which is consumed entirely. A valid result exists: built exactly (intersection of two rounded prisms), it passes V1–V5, F1 and F3–F6 (F2 trips on review finding M1, a Judge issue). Stock OCCT reports not done. At width 8.5 stock OCCT succeeds. It is a boundary case, and the expected outcome is settled: **`success`** (Xandor, 2026-12-21), because a valid result exists. The lip case below is a different question and stays open.
 
 ### B. Accuracy at the tolerance (calibration input, not yet kernel bugs)
 
