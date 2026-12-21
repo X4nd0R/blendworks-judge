@@ -1,8 +1,11 @@
 """Known-bad result shapes, each aimed at a specific check."""
 
 from OCP.BRep import BRep_Builder, BRep_Tool
+from OCP.BRepAdaptor import BRepAdaptor_Curve
 from OCP.BRepBuilderAPI import BRepBuilderAPI_Copy
-from OCP.TopAbs import TopAbs_FACE, TopAbs_VERTEX
+from OCP.GeomAbs import GeomAbs_Line
+from OCP.ShapeFix import ShapeFix_ShapeTolerance
+from OCP.TopAbs import TopAbs_EDGE, TopAbs_FACE, TopAbs_VERTEX
 from OCP.TopExp import TopExp_Explorer
 from OCP.TopoDS import TopoDS, TopoDS_Compound, TopoDS_Shell, TopoDS_Solid
 from OCP.TopLoc import TopLoc_Location
@@ -19,13 +22,36 @@ def _faces(shape):
     return out
 
 
-def moved_vertex(shape, dx=1e-3):
+def moved_vertex(shape, dx=1e-3, declared_tol=1e-7):
     """Move one vertex off its edges without touching the edges (V1-bad).
-    Topology, Euler characteristic and volume are unchanged."""
+    Topology, Euler characteristic and volume are unchanged. With
+    ``declared_tol`` >= dx the vertex *declares* a tolerance that covers the
+    move, which is all OCCT's own validity check asks for."""
     s = BRepBuilderAPI_Copy(shape).Shape()
     v = TopoDS.Vertex(TopExp_Explorer(s, TopAbs_VERTEX).Current())
     p = BRep_Tool.Pnt_s(v)
-    BRep_Builder().UpdateVertex(v, gp_Pnt(p.X() + dx, p.Y(), p.Z()), 1e-7)
+    BRep_Builder().UpdateVertex(v, gp_Pnt(p.X() + dx, p.Y(), p.Z()), declared_tol)
+    return s
+
+
+def edge_short_of_vertex(shape, gap, declared_tol, length=None):
+    """Stop one straight edge ``gap`` mm short of its end vertex and set
+    every vertex tolerance to ``declared_tol``. With declared_tol > gap the
+    file is "valid" by its own say-so while its corner is open by ``gap``.
+    ``length`` picks the edge (default: the longest straight one)."""
+    s = BRepBuilderAPI_Copy(shape).Shape()
+    best, exp = None, TopExp_Explorer(s, TopAbs_EDGE)
+    while exp.More():
+        e = TopoDS.Edge(exp.Current())
+        ad = BRepAdaptor_Curve(e)
+        if ad.GetType() == GeomAbs_Line:
+            n = ad.LastParameter() - ad.FirstParameter()
+            if (length is None and (best is None or n > best[0])) or (length is not None and abs(n - length) < 1e-9):
+                best = (n, e, ad.FirstParameter(), ad.LastParameter())
+        exp.Next()
+    _, e, t0, t1 = best
+    BRep_Builder().Range(e, t0, t1 - gap)
+    ShapeFix_ShapeTolerance().SetTolerance(s, declared_tol, TopAbs_VERTEX)
     return s
 
 

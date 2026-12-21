@@ -109,7 +109,7 @@ Plane, cylinder, cone, sphere and torus are projected in closed form. Anything e
 
 The spec gives `pass | fail | error`. We add **`n/a`** for checks that don't apply to a case (A1 without a closed form, F-checks on an `infeasible` case). `n/a` is decided **from the case only, never from the result**, so a bad result can't make a check disappear. `error` (the Judge couldn't evaluate, including any exception inside a check) counts as not-pass. A Judge crash is never a pass (`judge/checks/base.py:run_check`).
 
-## 3. Validity (V1–V4)
+## 3. Validity (V1–V5)
 
 ### D-12 V1 is OCCT's own verdict (settled by spec)
 
@@ -129,6 +129,20 @@ Per shell: `V − E + F − (L − F) = 2(1 − g)`, with `L` = number of wires 
 - Volume comes from `judge/geom/integrals.py`: the divergence theorem, with each trimmed face's integral turned into a pcurve boundary integral by Green's theorem. Exact to ≤ 5e-16 relative on box, cylinder, cone, sphere, torus, constructed fillet and holed box, plain and rotated. No tessellation, no `BRepGProp`.
 - "Positive volume" is implemented as `V > volume_rel_tol × V_base` rather than `V > 0`, so a sliver of a result can't pass. That reuses the spec's `volume_rel_tol` for a second purpose.
 - **Decision (2026-12-21):** the borrowed tolerance is accepted for now. **Follow-up:** give the V4 floor its own named key in `tolerances.toml`, so it can be pinned separately from A1's `volume_rel_tol`. Per CLAUDE.md, that edit belongs to the Phase 1 calibration task. It goes on its own branch with measured justification and needs Xandor's approval, so it isn't done here. Until then the value equals `volume_rel_tol`.
+
+### D-31 V5: edges end on their vertices, by our tolerance (proposed; added after the oracle review, H3)
+
+**Problem.** A B-rep stores a tolerance on every vertex and edge, and OCCT's validity check (V1) accepts an edge that stops short of its vertex as long as the gap is within the vertex's stored tolerance. The runner writes the result file, so the runner picks that number. Measured: a fillet seam edge stopping 0.05 mm short of its vertex, with vertex tolerance declared as 0.1 mm, passed V1–V4 and F1–F5. Only A1 noticed, and A1 exists for a minority of cases.
+
+**Check.** For every non-degenerate edge, `|C(t0) − V_start|` and `|C(t1) − V_end|` must be ≤ `seam_tol`, where `C` is the edge's 3D curve and `V_start`, `V_end` are the vertices stored at its two ends (read orientation-free, so a reversed edge is compared with the right ends). For a degenerate edge (pole, apex), the image of its pcurve on its face must stay within `seam_tol` of its vertex. A missing vertex fails. OCCT is used to read the vertex point and to evaluate the curve, nothing else; no stored tolerance takes part. The largest declared vertex tolerance is reported in `measured` as information.
+
+Two edges meeting at a vertex are then within `2 × seam_tol` of each other. Together with F3 (each edge's two pcurves agree with its 3D curve along its length) this bounds every gap in the boundary by numbers in `tolerances.toml`.
+
+**Tolerance.** The spec has no key for this. We borrow `seam_tol` (1e-5 mm): it's the same quantity as F3, a gap in the boundary. Exact fixtures measure ≤ 1e-9; stock OCCT measures ≤ 2e-7 on every case tried so far, including the free-form ones where it declares vertex tolerances up to 1.8e-3. **Follow-up:** a named key, in the calibration task, as for D-15 and D-22.
+
+**Fixtures.** Known-good: 14 shapes including NURBS-converted, poles, an apex, and two stock OCCT results. Known-bad: the 0.05 mm / 0.1 mm case; gaps of 1e-3 and 2e-5 under any declared tolerance; a vertex moved 1e-3 under a declared 1e-2; a moved pole. A 5e-6 gap passes whatever the file declares.
+
+**Spec.** `02_JUDGE_SPEC.md` §3A lists V1–V4. V5 needs a row there; that document is Xandor's.
 
 ## 4. Fillet geometry (F1–F5)
 
@@ -340,6 +354,8 @@ That's 3 extra runner invocations per multi-edge case (2 per single-edge case), 
 |---|---|---|
 | Named V4 volume-floor key in `tolerances.toml` (now borrows `volume_rel_tol`) | D-15 | Phase 1 calibration task, own branch, measured justification, Xandor approves |
 | Named F5 key in `tolerances.toml` (now borrows `meta_tol`) | D-22 | Same as above |
+| Named V5 key in `tolerances.toml` (now borrows `seam_tol`) | D-31 | Same as above |
+| Add V5 to `02_JUDGE_SPEC.md` §3A | D-31 | Xandor |
 | **Promote mixed-kind corners to scored once O1 lands** (O1 must cover the patch before the D-18 eligibility rule is dropped) | D-18 | When O1 is implemented |
 | Generator fills `volume_removed` for the equal-radius 3-edge box corner | D-26 | J2 |
 | Generator never emits `area_delta` until A2 exists (test over all generated cases) | D-27 | J2 |

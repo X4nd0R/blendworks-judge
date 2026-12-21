@@ -226,7 +226,7 @@ def test_missing_or_mismatched_variant_run_is_an_error():
     assert res.status == ERROR
 
 
-def test_registry_has_exactly_the_implemented_spec_checks():
+def test_registry_has_exactly_the_implemented_checks():
     from judge.checks import SPEC_IDS, all_checks
     from judge.checks.base import CHECKS
 

@@ -1,8 +1,11 @@
-"""A. Validity checks V1-V4 (docs/02_JUDGE_SPEC.md §3A)."""
+"""A. Validity checks V1-V4 (docs/02_JUDGE_SPEC.md §3A) and V5 (oracle
+review H3, docs/judge-design.md D-31)."""
 
 from __future__ import annotations
 
 from collections import Counter
+
+import numpy as np
 
 from judge.brep.occ_validity import occt_analyzer_valid
 from judge.checks.base import ERROR, FAIL, PASS, CheckResult, Context, check
@@ -98,3 +101,68 @@ def check_v4(ctx: Context) -> CheckResult:
     if not vol > floor:
         return CheckResult("V4", FAIL, m, f"volume {vol:.6g} not positive (floor {floor:.3g})")
     return CheckResult("V4", PASS, m)
+
+
+DEGENERATE_SAMPLES = 5  # pcurve samples per degenerate edge for V5
+
+
+def vertex_gaps(model) -> list[dict]:
+    """For every edge end, the distance between where the edge's own curve
+    ends and the vertex the topology says it ends at.
+
+    Non-degenerate edge: ``|C(t0) - V_start|`` and ``|C(t1) - V_end|``, with
+    C the 3D curve. Degenerate edge (no 3D curve; a pole or an apex): the
+    image of each of its pcurves on its face must stay on the vertex.
+    A missing vertex is reported with gap = inf.
+    """
+    out = []
+    for e in model.edges:
+        if e.degenerated:
+            v = e.v_start if e.v_start >= 0 else e.v_end
+            for f in model.faces:
+                for b in f.boundary:
+                    if b.edge_index != e.index:
+                        continue
+                    if v < 0:
+                        out.append({"edge": e.index, "end": "degenerate", "vertex": -1, "gap": float("inf")})
+                        continue
+                    uv, _ = b.eval_uv(np.linspace(b.t0, b.t1, DEGENERATE_SAMPLES))
+                    P = f.surface.eval(uv[:, 0], uv[:, 1])[0]
+                    gap = float(np.linalg.norm(P - model.vertices[v], axis=1).max())
+                    out.append({"edge": e.index, "end": "degenerate", "vertex": v, "face": f.index, "gap": gap})
+            continue
+        ends = e.points([e.t0, e.t1])
+        for end, v, p in (("start", e.v_start, ends[0]), ("end", e.v_end, ends[1])):
+            gap = float(np.linalg.norm(p - model.vertices[v])) if v >= 0 else float("inf")
+            out.append({"edge": e.index, "end": end, "vertex": v, "gap": gap})
+    return out
+
+
+@check("V5")
+def check_v5(ctx: Context) -> CheckResult:
+    """Every edge ends on its vertices, to a fixed absolute tolerance.
+
+    OCCT (and so V1) accepts a gap between an edge's end and its vertex as
+    long as it is within the tolerance *stored on the vertex*, which the
+    producer of the file chooses. This check measures the gap itself and
+    compares it with the Judge's own ``seam_tol``; nothing declared in the
+    result is used. Two edges that meet at a vertex are then within
+    2 x seam_tol of each other, which is what "watertight at the corners"
+    means here.
+    """
+    model, tol = ctx.result, ctx.tol.seam_tol
+    gaps = vertex_gaps(model)
+    bad = sorted((g for g in gaps if not g["gap"] <= tol), key=lambda g: -g["gap"])
+    declared = model.vertex_declared_tol
+    measured = {
+        "tol": tol,
+        "edge_ends": len(gaps),
+        "max_gap": max((g["gap"] for g in gaps), default=0.0),
+        "over_tol": len(bad),
+        "worst": bad[:10],
+        # Information only: what the file claims. Not used in the verdict.
+        "declared_vertex_tolerance_max": float(declared.max()) if len(declared) else 0.0,
+    }
+    if bad:
+        return CheckResult("V5", FAIL, measured, f"{len(bad)} edge end(s) do not meet their vertex within {tol:g} mm")
+    return CheckResult("V5", PASS, measured)
