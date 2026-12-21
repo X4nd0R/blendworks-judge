@@ -528,3 +528,88 @@ def sliced_cylinder_locator(phi=1.0, R=SLICED["R"], z=SLICED["z"], tilt=SLICED["
     d = (-R * math.sin(phi), R * math.cos(phi), -k * R * math.cos(phi))
     n = math.sqrt(sum(c * c for c in d))
     return {"midpoint": [R * math.cos(phi), R * math.sin(phi), z - k * R * math.sin(phi)], "tangent": [c / n for c in d]}
+
+
+# ---- fixtures the oracle review asked for (docs/oracle-review.md §3) ---------------
+
+HALF_ROUND = dict(Rc=6.0, L=40.0)
+
+
+def half_round_bar(r=None, Rc=HALF_ROUND["Rc"], L=HALF_ROUND["L"]):
+    """A half-round bar along x: flat face z = 0 (here: profile coordinate 2
+    = 0) under a half cylinder of radius Rc. With ``r`` the edge where the
+    flat meets the round at y = +Rc is rounded by the exact arc tangent to
+    both: centre (sqrt((Rc - r)^2 - r^2), r), touching the round where the
+    line from the axis through the centre meets it. One support curves
+    across the fillet's cross-section, so the fillet's footprint on it is
+    wider than the flat-wedge estimate r / tan(alpha / 2) (review M2)."""
+    if r is None:
+        return profile_prism([("line", (-Rc, 0.0), (Rc, 0.0)), ("arc", (Rc, 0.0), (0.0, Rc), (-Rc, 0.0))], L)
+    cx = math.sqrt((Rc - r) ** 2 - r**2)
+    pc = (cx * Rc / (Rc - r), r * Rc / (Rc - r))  # contact on the round
+    v = (cx / (Rc - r), r / (Rc - r) - 1.0)  # from the centre towards the arc's middle
+    nv = math.hypot(*v)
+    mid = (cx + r * v[0] / nv, r + r * v[1] / nv)
+    am = (math.atan2(pc[1], pc[0]) + math.pi) / 2
+    return profile_prism(
+        [
+            ("line", (-Rc, 0.0), (cx, 0.0)),
+            ("arc", (cx, 0.0), mid, pc),
+            ("arc", pc, (Rc * math.cos(am), Rc * math.sin(am)), (-Rc, 0.0)),
+        ],
+        L,
+    )
+
+
+def half_round_locator(Rc=HALF_ROUND["Rc"], L=HALF_ROUND["L"]):
+    return {"midpoint": [L / 2, Rc, 0.0], "tangent": [1.0, 0.0, 0.0]}
+
+
+END_ON_SUPPORT = dict(L=40.0, W=8.5, H=20.0, r=4.0)
+
+
+def end_on_support_locators(L=END_ON_SUPPORT["L"], W=END_ON_SUPPORT["W"], H=END_ON_SUPPORT["H"]):
+    """(front-top edge along x, right-back vertical edge along z). They share
+    no vertex; the right face (x = L) is a support of the second and the
+    face the first one's fillet ends on."""
+    return (
+        {"midpoint": [L / 2, 0.0, H], "tangent": [1.0, 0.0, 0.0]},
+        {"midpoint": [L, W, H / 2], "tangent": [0.0, 0.0, 1.0]},
+    )
+
+
+def end_on_support_box(r=END_ON_SUPPORT["r"], L=END_ON_SUPPORT["L"], W=END_ON_SUPPORT["W"], H=END_ON_SUPPORT["H"]):
+    """Thin box with both edges of ``end_on_support_locators`` rounded
+    exactly: the box with its front-top edge rounded (an x-extruded profile)
+    intersected with a z-extruded profile whose (L, W) corner is rounded.
+    The two fillets don't touch (W > 2 r), but the first one ends on the
+    right face within 1.25 r of the second edge (review M1)."""
+    from OCP.BRepAlgoAPI import BRepAlgoAPI_Common
+
+    s = math.sqrt(0.5)
+    c = (L - r, W - r)
+
+    def seg(a, b):
+        return BRepBuilderAPI_MakeEdge(GC_MakeSegment(gp_Pnt(*a), gp_Pnt(*b)).Value()).Edge()
+
+    w = BRepBuilderAPI_MakeWire()
+    for e in [
+        seg((-5, -5, -5), (L, -5, -5)),
+        seg((L, -5, -5), (L, W - r, -5)),
+        BRepBuilderAPI_MakeEdge(
+            GC_MakeArcOfCircle(gp_Pnt(L, W - r, -5), gp_Pnt(c[0] + r * s, c[1] + r * s, -5), gp_Pnt(L - r, W, -5)).Value()
+        ).Edge(),
+        seg((L - r, W, -5), (-5, W, -5)),
+        seg((-5, W, -5), (-5, -5, -5)),
+    ]:
+        w.Add(e)
+    zprism = BRepPrimAPI_MakePrism(BRepBuilderAPI_MakeFace(w.Wire(), True).Face(), gp_Vec(0, 0, H + 10)).Shape()
+    return BRepAlgoAPI_Common(filleted_box(r, L, W, H), zprism).Shape()
+
+
+def as_nurbs(shape):
+    """The same geometry with every surface and curve stored as a B-spline
+    (planes, cylinders, spheres and tori become rational patches)."""
+    from OCP.BRepBuilderAPI import BRepBuilderAPI_NurbsConvert
+
+    return BRepBuilderAPI_NurbsConvert(shape, True).Shape()
