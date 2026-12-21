@@ -20,7 +20,7 @@ from OCP.BRepBuilderAPI import (
 )
 from OCP.BRepPrimAPI import BRepPrimAPI_MakeBox, BRepPrimAPI_MakeCylinder, BRepPrimAPI_MakePrism
 from OCP.GC import GC_MakeArcOfCircle, GC_MakeArcOfEllipse, GC_MakeSegment
-from OCP.gp import gp_Ax1, gp_Ax2, gp_Dir, gp_Elips, gp_Pnt, gp_Trsf, gp_Vec
+from OCP.gp import gp_Ax1, gp_Ax2, gp_Ax3, gp_Dir, gp_Elips, gp_Pnt, gp_Trsf, gp_Vec
 
 BOX = (40.0, 30.0, 20.0)  # L (x), W (y), H (z)
 
@@ -342,21 +342,35 @@ def parallel_mixed_box(junk_until=None, L=PARALLEL_MIXED["L"], W=PARALLEL_MIXED[
 LBRACKET = dict(T=8.0, W=30.0, H=20.0, L=40.0)  # leg thickness, leg lengths (y, z), extrusion length (x)
 
 
-def l_bracket(concave_r=None, T=LBRACKET["T"], W=LBRACKET["W"], H=LBRACKET["H"], L=LBRACKET["L"]):
+def l_bracket(concave_r=None, T=LBRACKET["T"], W=LBRACKET["W"], H=LBRACKET["H"], L=LBRACKET["L"], chamfer=None):
     """An L-shaped bar extruded along x. Its inner edge (y = z = T) is
     concave and ends on the two end faces. With ``concave_r`` that edge is
     rounded by the exact tangent arc (centre (T + r, T + r)): the fillet adds
-    material and runs out through both end faces."""
+    material and runs out through both end faces. With ``chamfer`` = d the
+    edge is instead filled by the flat (T + d, T)-(T, T + d): wrong on
+    purpose."""
     s = math.sqrt(0.5)
     segs = [("line", (0.0, 0.0), (W, 0.0)), ("line", (W, 0.0), (W, T))]
     if concave_r:
         r = concave_r
         c = (T + r, T + r)
         segs += [("line", (W, T), (T + r, T)), ("arc", (T + r, T), (c[0] - r * s, c[1] - r * s), (T, T + r)), ("line", (T, T + r), (T, H))]
+    elif chamfer:
+        segs += [("line", (W, T), (T + chamfer, T)), ("line", (T + chamfer, T), (T, T + chamfer)), ("line", (T, T + chamfer), (T, H))]
     else:
         segs += [("line", (W, T), (T, T)), ("line", (T, T), (T, H))]
     segs += [("line", (T, H), (0.0, H)), ("line", (0.0, H), (0.0, 0.0))]
     return profile_prism(segs, L)
+
+
+def cut_by_plane(shape, point, normal, size=1000.0):
+    """``shape`` minus the half-space on the ``normal`` side of the plane
+    through ``point`` (a plain boolean with a big box, no filleting)."""
+    big = BRepPrimAPI_MakeBox(gp_Pnt(-size, -size, 0.0), gp_Pnt(size, size, 2 * size)).Shape()
+    n = gp_Dir(*normal)
+    t = gp_Trsf()
+    t.SetTransformation(gp_Ax3(gp_Pnt(*point), n), gp_Ax3())
+    return BRepAlgoAPI_Cut(shape, transformed(big, t)).Shape()
 
 
 def l_bracket_locators(T=LBRACKET["T"], W=LBRACKET["W"], L=LBRACKET["L"]):

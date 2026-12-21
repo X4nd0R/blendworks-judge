@@ -21,6 +21,7 @@ from judge.checks.fillet_analysis import (
     not_applicable,
     signed_distance_to_surface,
 )
+from judge.checks.blend_math import in_blend_gap
 from judge.geom.distance import distance_to_edge, distance_to_model
 
 F1_SAMPLES = 2000  # spec §3B: >= 2,000 points per fillet face
@@ -249,6 +250,24 @@ def f4_fillet_exists(ctx: Context) -> CheckResult:
 # ---- F5 nothing else changed ---------------------------------------------
 
 
+def _added_by_concave_fillet(base, edges, Q, tol):
+    """True for points lying in material a concave requested fillet adds:
+    between the old sharp edge and the ideal fillet surface, and within the
+    edge's zone of influence (the same F5_FAR x contact distance beyond
+    which part (c) demands an unchanged base). Uses the base only."""
+    ok = np.zeros(len(Q), bool)
+    for e in edges:
+        if e.convexity != -1 or ok.all():
+            continue
+        f1, f2 = (base.faces[i] for i in e.supports)
+        todo = np.nonzero(~ok)[0]
+        d, _, _ = distance_to_edge(Q[todo], base.edges[e.base_edge])
+        todo = todo[d <= F5_FAR * e.contact_distance]
+        if len(todo):
+            ok[todo] = in_blend_gap(f1, f2, e.convexity, e.radius, Q[todo], tol)
+    return ok
+
+
 @check("F5")
 def f5_unchanged_elsewhere(ctx: Context) -> CheckResult:
     if (r := _na("F5", ctx)) is not None:
@@ -256,11 +275,19 @@ def f5_unchanged_elsewhere(ctx: Context) -> CheckResult:
     an = classify(ctx)
     tol = ctx.tol.meta_tol
     base, res = ctx.base, ctx.result
-    # (b) every kept result face lies inside the base face(s) it sits on.
-    kept_bad, kept_worst = [], 0.0
+    # (b) every kept result face lies inside the base face(s) it sits on,
+    # except where a concave requested fillet adds material: there a face
+    # the fillet ends on (an end cap) correctly grows by the fillet's
+    # cross-section. That region is computed from the base alone.
+    kept_bad, kept_worst, added_n = [], 0.0, 0
     for fc in an.kept_faces:
         _, P, _ = res.faces[fc.face].sample(n_min=F5_SAMPLES)
         d = distance_to_model(P, base, face_ids=fc.base_faces)
+        outside = np.nonzero(d > tol)[0]
+        if len(outside):
+            added = _added_by_concave_fillet(base, an.edges, P[outside], tol)
+            d[outside[added]] = 0.0
+            added_n += int(added.sum())
         m = float(d.max())
         kept_worst = max(kept_worst, m)
         if m > tol:
@@ -286,6 +313,7 @@ def f5_unchanged_elsewhere(ctx: Context) -> CheckResult:
         "tol": tol,
         "kept_faces_max_distance": kept_worst,
         "kept_faces_outside_base": _cap(kept_bad),
+        "kept_points_in_concave_fillet_material": added_n,
         "far_base_points": far_n,
         "far_base_max_distance": far_worst,
         "far_base_moved": _cap(far_bad),
