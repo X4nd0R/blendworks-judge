@@ -158,20 +158,22 @@ Resolution: an exact arc of radius `R + dr` checked against `R` has worst residu
 
 Untrimmed supports are used because the ball touches the support's *surface*. Near the ends of an edge, the trimmed support face may end before the contact line does.
 
-### D-18 F1 near edges of different radii (open; **now reachable** after D-05)
+### D-18 F1 near edges of different radii (settled 2026-12-21: diagnostic only until O1)
 
 A face near edges with different `(r, s)` that fits none of them is reported as `unverified_mixed`, not `fail`. This is the corner patch of a mixed-radius vertex blend, which isn't a rolling-ball surface at all. Coverage still requires every edge to have *some* verified face.
 
-Since D-05, mixed-radius cases exist, and stock OCCT's corner patch (a B-spline) lands here: `tests/test_fillet.py::test_stock_occt_mixed_radius_corner`. **So today F1 doesn't measure that patch at all.** The rest of the Judge still covers it:
-- F2 and F3 check its seams;
-- F4 and F5 check everything around it;
-- V1–V4 check validity.
+Since D-05, mixed-radius cases exist, and stock OCCT's corner patch (a B-spline) lands here (`tests/test_fillet.py::test_stock_occt_mixed_radius_corner`). **So F1 doesn't measure that patch.** F2/F3 cover its seams, F4/F5 its surroundings, and V1–V4 validity, but nothing independent checks the patch surface itself.
 
-Nothing independent checks the patch surface itself. This is a known gap in the "mixed radii at a corner" family. It closes with an independent test for corner patches, most naturally the SDF oracle O1. Options until then:
-- (a) generate the family but keep its F1 `unverified_mixed` count visible on the scorecard;
-- (b) hold the family out of scoring until O1 exists.
+**Decision:** option (b). Such cases are **kept out of scoring** until the SDF oracle (O1) can check the corner patch independently. They still run every check, and their results are reported for diagnostics. They are kept out of pass rates and regressions.
 
-**Needs a call.**
+**Rule** (`judge/score/eligibility.py::scoring_eligibility`): a case is `diagnostic` when two requested edges with **different radii share a vertex** of the base solid. Otherwise it's `scored`.
+- Like `n/a`, this is decided from the case and the base only, never from a result.
+- It's slightly broader than the vertex-blend family by name. A tangent chain whose radius changes at a shared vertex has the same non-rolling-ball transition patch, so it's excluded for the same reason.
+- Mixed radii on edges that don't touch stay scored.
+
+The scorer (J2/J3) must call it.
+
+**Follow-up:** promote mixed-radius corners to scored once O1 lands (see §7).
 
 ### D-19 F2: which seams are scored (settled 2026-12-21)
 
@@ -315,3 +317,16 @@ The pipeline must, per case:
 4. pass the results to `Context.variants`.
 
 That's 3 extra runner invocations per multi-edge case (2 per single-edge case), so the corpus run costs roughly 3–4× the plain run. **Deferred to J2**, which owns the time caps in `06_SERVER_PIPELINE.md`.
+
+## 7. Follow-ups
+
+| Item | From | Owner / when |
+|---|---|---|
+| Named V4 volume-floor key in `tolerances.toml` (now borrows `volume_rel_tol`) | D-15 | Phase 1 calibration task, own branch, measured justification, Xandor approves |
+| Named F5 key in `tolerances.toml` (now borrows `meta_tol`) | D-22 | Same as above |
+| **Promote mixed-radius corners to scored once O1 lands** (drop the D-18 eligibility rule, or have O1 cover the patch first) | D-18 | When O1 is implemented |
+| Generator fills `volume_removed` for the equal-radius 3-edge box corner | D-26 | J2 |
+| Generator never emits `area_delta` until A2 exists (test over all generated cases) | D-27 | J2 |
+| Budget M1–M3 variant runs in the pipeline time caps | D-30 | J2 |
+| Scorer calls `scoring_eligibility` and reports diagnostic cases separately | D-18 | J2/J3 |
+
