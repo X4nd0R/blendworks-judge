@@ -380,3 +380,151 @@ def l_bracket_locators(T=LBRACKET["T"], W=LBRACKET["W"], L=LBRACKET["L"]):
         {"midpoint": [L / 2, T, T], "tangent": [1.0, 0.0, 0.0]},
         {"midpoint": [L, (T + W) / 2, T], "tangent": [0.0, 1.0, 0.0]},
     )
+
+
+# ---- twisted wedge: the wedge angle varies along a straight edge ------------------
+
+TWISTED = dict(L=30.0, W=12.0, D=12.0, h0=0.6, h1=1.5)
+
+
+def _bezier_rows(rows, L, degree=5):
+    """Bezier poles and weights over x in [0, L] for curves given in
+    homogeneous form: each row is a function x -> (X, Y, Z, w), polynomial
+    of degree <= ``degree`` in x. Exact up to rounding (interpolation at
+    degree + 1 nodes of a polynomial of that degree)."""
+    import numpy as np
+    from math import comb
+
+    nodes = 0.5 * (1 - np.cos(np.pi * (np.arange(degree + 1) + 0.5) / (degree + 1)))  # in (0, 1)
+    B = np.array([[comb(degree, j) * t**j * (1 - t) ** (degree - j) for j in range(degree + 1)] for t in nodes])
+    out = []
+    for row in rows:
+        H = np.linalg.solve(B, np.array([row(t * L) for t in nodes]))  # homogeneous control points
+        out.append((H[:, :3] / H[:, 3:4], H[:, 3]))
+    return out
+
+
+def _bezier_surface(rows, L):
+    from OCP.collections import Array2_double, Array2_gp_Pnt
+    from OCP.Geom import Geom_BezierSurface
+
+    data = _bezier_rows(rows, L)
+    nu, nv = len(data[0][1]), len(data)
+    poles, weights = Array2_gp_Pnt(1, nu, 1, nv), Array2_double(1, nu, 1, nv)
+    for j, (P, w) in enumerate(data):
+        for i in range(nu):
+            poles.SetValue(i + 1, j + 1, gp_Pnt(*P[i]))
+            weights.SetValue(i + 1, j + 1, float(w[i]))
+    return Geom_BezierSurface(poles, weights)
+
+
+def _bezier_curve_edge(row, L):
+    from OCP.collections import Array1_double, Array1_gp_Pnt
+    from OCP.Geom import Geom_BezierCurve
+
+    (P, w), = _bezier_rows([row], L)
+    poles, weights = Array1_gp_Pnt(1, len(w)), Array1_double(1, len(w))
+    for i in range(len(w)):
+        poles.SetValue(i + 1, gp_Pnt(*P[i]))
+        weights.SetValue(i + 1, float(w[i]))
+    return BRepBuilderAPI_MakeEdge(Geom_BezierCurve(poles, weights)).Edge()
+
+
+def twisted_wedge(r=None, L=TWISTED["L"], W=TWISTED["W"], D=TWISTED["D"], h0=TWISTED["h0"], h1=TWISTED["h1"]):
+    """A wedge along the x axis whose angle changes along its sharp edge.
+
+    At station x the cross-section is the triangle V = (0, 0), A = (W, 0),
+    B = D (cos t, sin t) in (y, z), with tan(t / 2) = h(x) = h0 + (h1 - h0) x / L.
+    The bottom (through V and A) is the plane z = 0; the face through V and B
+    is a twisted ruled surface, exactly a polynomial patch because cos t and
+    sin t are rational in h.
+
+    With ``r`` the sharp edge is replaced by the **edge-normal** blend: in
+    every plane x = const, the arc of radius r tangent to both sides of the
+    triangle (centre (r / h, r)). In homogeneous form that arc's rational
+    quadratic control points are polynomial in x, so the blend is an exact
+    rational Bezier patch. No fillet algorithm is involved: surfaces are
+    written down from the formulas and sewn into a solid.
+
+    Because the second support twists, its normal is not in the section
+    plane, so this blend is *not* the rolling-ball envelope.
+    """
+    from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeSolid, BRepBuilderAPI_Sewing
+    from OCP.BRepLib import BRepLib
+    from OCP.TopoDS import TopoDS
+
+    h = lambda x: h0 + (h1 - h0) * x / L  # noqa: E731
+    q = lambda x: 1 + h(x) ** 2  # noqa: E731
+    # Curves along x, homogeneous (X, Y, Z, w); all polynomial in x.
+    V = lambda x: (x * q(x), 0.0, 0.0, q(x))  # noqa: E731
+    A = lambda x: (x * q(x), W * q(x), 0.0, q(x))  # noqa: E731
+    B = lambda x: (x * q(x), D * (1 - h(x) ** 2), 2 * D * h(x), q(x))  # noqa: E731
+    # The blend's three rows: contact on the bottom, the sharp edge (middle
+    # control point of every arc), contact on the twisted face.
+    C1 = lambda x: (x * h(x), r, 0.0, h(x))  # noqa: E731
+    Vh = lambda x: (x * h(x) ** 2, 0.0, 0.0, h(x) ** 2)  # noqa: E731
+    C2 = lambda x: (x * h(x) * q(x), r * (1 - h(x) ** 2), 2 * r * h(x), h(x) * q(x))  # noqa: E731
+
+    def pt(row, x):
+        X, Y, Z, w = row(x)
+        return gp_Pnt(X / w, Y / w, Z / w)
+
+    def seg(a, b):
+        return BRepBuilderAPI_MakeEdge(a, b).Edge()
+
+    def face_of(*edges):
+        w = BRepBuilderAPI_MakeWire()
+        for e in edges:
+            w.Add(e)
+        return BRepBuilderAPI_MakeFace(w.Wire(), True).Face()
+
+    def patch(*rows):
+        return BRepBuilderAPI_MakeFace(_bezier_surface(rows, L), 1e-9).Face()
+
+    faces = [patch(A, B)]  # back
+    if r is None:
+        faces.append(patch(V, B))  # twisted support, from the sharp edge
+        faces.append(face_of(seg(pt(V, 0), pt(V, L)), seg(pt(V, L), pt(A, L)), seg(pt(A, L), pt(A, 0)), seg(pt(A, 0), pt(V, 0))))
+        for x in (0.0, L):
+            faces.append(face_of(seg(pt(V, x), pt(A, x)), seg(pt(A, x), pt(B, x)), seg(pt(B, x), pt(V, x))))
+    else:
+        faces.append(patch(C2, B))  # twisted support, from the contact curve
+        faces.append(patch(C1, Vh, C2))  # the blend
+        faces.append(
+            face_of(_bezier_curve_edge(C1, L), seg(pt(C1, L), pt(A, L)), seg(pt(A, L), pt(A, 0)), seg(pt(A, 0), pt(C1, 0)))
+        )
+        for x in (0.0, L):
+            mid = gp_Pnt(x, r / h(x) - r * math.cos(math.atan(h(x))), r - r * math.sin(math.atan(h(x))))
+            arc = BRepBuilderAPI_MakeEdge(GC_MakeArcOfCircle(pt(C1, x), mid, pt(C2, x)).Value()).Edge()
+            faces.append(face_of(seg(pt(C1, x), pt(A, x)), seg(pt(A, x), pt(B, x)), seg(pt(B, x), pt(C2, x)), arc))
+    sew = BRepBuilderAPI_Sewing(1e-6)
+    for f in faces:
+        sew.Add(f)
+    sew.Perform()
+    solid = BRepBuilderAPI_MakeSolid(TopoDS.Shell(sew.SewedShape())).Solid()
+    BRepLib.OrientClosedSolid_s(solid)
+    return solid
+
+
+def twisted_wedge_locator(L=TWISTED["L"]):
+    return {"midpoint": [L / 2, 0.0, 0.0], "tangent": [1.0, 0.0, 0.0]}
+
+
+# ---- cylinder sliced by a tilted plane: an elliptical edge, wedge angle varies ------
+
+SLICED = dict(R=10.0, h=40.0, z=25.0, tilt=0.5)
+
+
+def sliced_cylinder(R=SLICED["R"], h=SLICED["h"], z=SLICED["z"], tilt=SLICED["tilt"]):
+    """Cylinder about the z axis, top cut off by the plane through (0, 0, z)
+    with normal (0, sin tilt, cos tilt). The cut leaves one elliptical edge
+    between a plane and a cylinder; the angle between them varies around it."""
+    cyl = BRepPrimAPI_MakeCylinder(R, h).Shape()
+    return cut_by_plane(cyl, (0.0, 0.0, z), (0.0, math.sin(tilt), math.cos(tilt)))
+
+
+def sliced_cylinder_locator(phi=1.0, R=SLICED["R"], z=SLICED["z"], tilt=SLICED["tilt"]):
+    k = math.tan(tilt)
+    d = (-R * math.sin(phi), R * math.cos(phi), -k * R * math.cos(phi))
+    n = math.sqrt(sum(c * c for c in d))
+    return {"midpoint": [R * math.cos(phi), R * math.sin(phi), z - k * R * math.sin(phi)], "tangent": [c / n for c in d]}

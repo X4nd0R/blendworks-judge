@@ -143,8 +143,18 @@ def _inward_direction(face, P, n, T, delta):
     tangent T, that points into the face. Decided by our own trimming test."""
     d = np.cross(n, T)
     d /= np.linalg.norm(d, axis=1, keepdims=True)
-    plus = face.contains_uv(project_to_face_surface(face, P + delta * d)[0])
-    minus = face.contains_uv(project_to_face_surface(face, P - delta * d)[0])
+
+    def inside(Q):
+        # A probe that left the surface altogether (the edge is the natural
+        # boundary of a patch, so there is no surface under it) projects back
+        # onto the boundary from ~delta away: that is "outside", whatever the
+        # trimming test says about the boundary point. A probe along a curved
+        # surface is only O(delta^2) off it.
+        uv, _, dist = project_to_face_surface(face, Q)
+        return face.contains_uv(uv) & (dist < 0.5 * delta)
+
+    plus = inside(P + delta * d)
+    minus = inside(P - delta * d)
     if np.any(plus == minus):
         raise AnalysisError(f"can't tell which side of the edge face {face.index} is on")
     return np.where(plus[:, None], d, -d)

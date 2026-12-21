@@ -1,1 +1,2 @@
-"""Scoring. Today: which cases count (eligibility.py, D-18)."""
+"""Scoring. Which cases count (eligibility.py, D-18) and which checks count
+(roles.py, D-32)."""
