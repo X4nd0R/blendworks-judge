@@ -16,7 +16,7 @@ from judge.checks.base import FAIL, NA, PASS, CheckResult, Context, check
 from judge.checks.fillet_analysis import (
     angle_between,
     classify,
-    fillet_op,
+    fillet_groups,
     normals_at,
     not_applicable,
     signed_distance_to_surface,
@@ -218,11 +218,11 @@ def f4_fillet_exists(ctx: Context) -> CheckResult:
     if (r := _na("F4", ctx)) is not None:
         return r
     an = classify(ctx)
-    op = fillet_op(ctx)
+    groups = fillet_groups(ctx)
     res = ctx.result
     still_there, too_close, per_edge = [], [], []
     for k, e in enumerate(an.edges):
-        loc = op.edges[e.locator_index]
+        loc = groups[e.locator_index][1]
         hits = [c.edge_index for c in candidates(res, loc, ctx.tol.locator_tol) if c.tangent_angle <= TANGENT_ANGLE_TOL]
         if hits:
             still_there.append({"edge": e.locator_index, "result_edges": hits})

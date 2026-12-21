@@ -17,8 +17,15 @@ from OCP.gp import gp_Pnt
 def occt_fillet(shape, r, locators):
     """Fillet the edges that pass through a locator midpoint. (Selection for
     test set-up only; the Judge itself uses the geometric locator.)"""
+    return occt_fillet_groups(shape, [(r, locators)])
+
+
+def occt_fillet_groups(shape, groups):
+    """One simultaneous fillet with per-edge radii: [(radius, locators)]."""
     mk = BRepFilletAPI_MakeFillet(shape)
-    want = [tuple(l["midpoint"]) for l in locators]
+    pairs = [(r, l) for r, ls in groups for l in ls]
+    radii = [r for r, _ in pairs]
+    want = [tuple(l["midpoint"]) for _, l in pairs]
     found = set()
     ex = TopExp_Explorer(shape, TopAbs_EDGE)
     while ex.More():
@@ -27,7 +34,7 @@ def occt_fillet(shape, r, locators):
         for i, w in enumerate(want):
             proj = GeomAPI_ProjectPointOnCurve(gp_Pnt(*w), BRep_Tool.Curve_s(e, 0.0, 0.0), c.FirstParameter(), c.LastParameter())
             if i not in found and proj.NbPoints() and proj.LowerDistance() < 1e-9:
-                mk.Add(r, e)
+                mk.Add(radii[i], e)
                 found.add(i)
         ex.Next()
     assert len(found) == len(want), "test set-up: an edge wasn't found"
