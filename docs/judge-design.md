@@ -63,7 +63,7 @@ What changed in the Judge:
 - M3 shuffles the order of the groups *and* the edges within each group. Each edge stays in its own group. `Variant.permutation` maps variant edge *j* (in `all_edges` order) to original edge `permutation[j]`.
 - Tests cover:
   - equal radii split across groups giving the same fillet as one group;
-  - stock OCCT mixed-radius corners at (4, 3, 2) and (4, 4, 2), passing V1–V4 and F1–F5;
+  - stock OCCT mixed-radius corners at (4, 3, 2) and (4, 4, 2): everything passes except F1 on the corner patch, and the case is `diagnostic` (D-18);
   - a wrong radius in one group, which fails F1;
   - M1–M3 on a three-group case, with stock OCCT run on the materialized variants.
 
@@ -148,7 +148,7 @@ A new face is attributed to every requested edge that has at least one sample wi
 
 ### D-17 F1 rolling ball (proposed)
 
-For each new face, sample ≥ 2,000 interior points (UV grid cell centres, trimmed by our polygon test). For each sample `p` with outward normal `n`, and each attributed edge, compute the centre `c = p − s·r·n` and its signed distances to the edge's two **untrimmed** support surfaces. Both must equal `−s·r` within `radius_tol`. A sample is OK if some attributed edge fits. The face passes if every sample is OK.
+For each new face, sample ≥ 2,000 interior points (UV grid cell centres, trimmed by our polygon test). For each sample `p` with outward normal `n`, and each attributed edge, compute the centre `c = p − s·r·n` and its signed distances to the edge's two **untrimmed** support surfaces. Both must equal `−s·r` within `radius_tol`. A sample is OK if some attributed edge fits. The face passes if every sample is OK. There is no other way for a new face to pass (D-18).
 
 F1 also fails if:
 - a new face is near **no** requested edge (junk geometry, or the wrong edge was filleted), or
@@ -158,22 +158,28 @@ Resolution: an exact arc of radius `R + dr` checked against `R` has worst residu
 
 Untrimmed supports are used because the ball touches the support's *surface*. Near the ends of an edge, the trimmed support face may end before the contact line does.
 
-### D-18 F1 near edges of different radii (settled 2026-12-21: diagnostic only until O1)
+### D-18 Mixed-kind corners are diagnostic; the checks have no leniency (settled 2026-12-21, revised after the oracle review, H1)
 
-A face near edges with different `(r, s)` that fits none of them is reported as `unverified_mixed`, not `fail`. This is the corner patch of a mixed-radius vertex blend, which isn't a rolling-ball surface at all. Coverage still requires every edge to have *some* verified face.
+Where requested edges of different **kind** meet at a vertex, the patch at that vertex is not a constant-radius blend of any of them. An edge's kind is `(radius, convexity)`. Stock OCCT's patch there is a B-spline, and nothing independent can check it until the SDF oracle (O1).
 
-Since D-05, mixed-radius cases exist, and stock OCCT's corner patch (a B-spline) lands here (`tests/test_fillet.py::test_stock_occt_mixed_radius_corner`). **So F1 doesn't measure that patch.** F2/F3 cover its seams, F4/F5 its surroundings, and V1–V4 validity, but nothing independent checks the patch surface itself.
+**Decision:** such cases are **kept out of scoring** until O1. They still run every check and their results are reported for diagnostics.
 
-**Decision:** option (b). Such cases are **kept out of scoring** until the SDF oracle (O1) can check the corner patch independently. They still run every check, and their results are reported for diagnostics. They are kept out of pass rates and regressions.
+**Rule** (`judge/score/eligibility.py::scoring_eligibility`): a case is `diagnostic` when two requested edges of **different kind share a vertex** of the base solid. Otherwise it's `scored`.
+- Decided from the case and the base only (locator + `analyse_edge` for convexity), never from a result. The function's signature takes no result.
+- Convexity counts. A convex and a concave edge of one radius meeting at a vertex need the same kind of transition patch as two radii do.
+- Mixed kinds on edges that don't share a vertex stay scored, however close they are: a correct result there has no patch that needs excusing.
+- It's slightly broader than the vertex-blend family by name. A tangent chain whose radius changes at a shared vertex is excluded for the same reason.
 
-**Rule** (`judge/score/eligibility.py::scoring_eligibility`): a case is `diagnostic` when two requested edges with **different radii share a vertex** of the base solid. Otherwise it's `scored`.
-- Like `n/a`, this is decided from the case and the base only, never from a result.
-- It's slightly broader than the vertex-blend family by name. A tangent chain whose radius changes at a shared vertex has the same non-rolling-ball transition patch, so it's excluded for the same reason.
-- Mixed radii on edges that don't touch stay scored.
+**What changed after the review (H1).** F1 used to move a failing face into `unverified_mixed` when the *result* put it near edges of different kind, and then pass. That let the runner choose which faces were excused, in cases eligibility still scored: a parabolic blend 0.18 mm off passed every check. Now:
+- F1 has no leniency. A new face that doesn't fit is `fail`, always. `near_mixed_kinds` on a failed face is a label for the reader and never changes the verdict.
+- Eligibility is the only place a legitimately unverifiable patch is allowed to matter.
+- So in a `diagnostic` case, F1 fails on a correct result (the patch). That is expected and is why the case doesn't count.
 
-The scorer (J2/J3) must call it.
+Fixtures: `parallel_mixed_box(junk_until=39)` is the known-bad from the review and fails F1 in a `scored` case; `parallel_mixed_box()` is its exact counterpart and passes. The L-bracket convex + concave pair is `diagnostic`.
 
-**Follow-up:** promote mixed-radius corners to scored once O1 lands (see §7).
+The scorer (J2/J3) must call `scoring_eligibility`, and must treat a `LocatorError` / `AnalysisError` from it as a case error, not as `scored`.
+
+**Follow-up:** promote mixed-kind corners to scored once O1 lands (see §7).
 
 ### D-19 F2: which seams are scored (settled 2026-12-21)
 
@@ -232,7 +238,7 @@ Stock OCCT (cadquery-ocp 8.0.1) passes V1–V4 and F1–F5 on every case tried, 
 - a 3-edge box corner (sphere patch);
 - two edges meeting at a corner (mitre).
 
-Nothing for the Failure Atlas yet. The F-checks' first real findings will come from the J2 generator's sweeps (near-infeasible radii, face consumption). Stock OCCT also passes mixed-radius corners at (4, 3, 2) and (4, 4, 2) as radius groups (D-05), with the corner patch unchecked by F1 (D-18).
+Nothing for the Failure Atlas yet. The F-checks' first real findings will come from the J2 generator's sweeps (near-infeasible radii, face consumption). On mixed-radius corners at (4, 3, 2) and (4, 4, 2) stock OCCT passes everything except F1 on the corner patch; those cases are `diagnostic` (D-18).
 
 ### D-25 Faster exact geometry (settled)
 
@@ -324,7 +330,7 @@ That's 3 extra runner invocations per multi-edge case (2 per single-edge case), 
 |---|---|---|
 | Named V4 volume-floor key in `tolerances.toml` (now borrows `volume_rel_tol`) | D-15 | Phase 1 calibration task, own branch, measured justification, Xandor approves |
 | Named F5 key in `tolerances.toml` (now borrows `meta_tol`) | D-22 | Same as above |
-| **Promote mixed-radius corners to scored once O1 lands** (drop the D-18 eligibility rule, or have O1 cover the patch first) | D-18 | When O1 is implemented |
+| **Promote mixed-kind corners to scored once O1 lands** (O1 must cover the patch before the D-18 eligibility rule is dropped) | D-18 | When O1 is implemented |
 | Generator fills `volume_removed` for the equal-radius 3-edge box corner | D-26 | J2 |
 | Generator never emits `area_delta` until A2 exists (test over all generated cases) | D-27 | J2 |
 | Budget M1–M3 variant runs in the pipeline time caps | D-30 | J2 |

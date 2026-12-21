@@ -52,7 +52,7 @@ def f1_rolling_ball(ctx: Context) -> CheckResult:
     edges = an.edges
     tol = ctx.tol.radius_tol
     covered: set[int] = set()
-    faces_out, failed, unverified = [], [], []
+    faces_out, failed = [], []
     worst = 0.0
     for fc in an.new_faces:
         rf = ctx.result.faces[fc.face]
@@ -79,18 +79,19 @@ def f1_rolling_ball(ctx: Context) -> CheckResult:
         if face_max <= tol:
             covered |= set(int(k) for k in np.unique(which))
             continue
+        # A new face that doesn't fit is a failure, always. Whether a case
+        # with a legitimately non-rolling-ball patch counts toward the score
+        # is decided in judge/score/eligibility.py from the case and the base
+        # only (docs/judge-design.md D-18). ``near_mixed_kinds`` is a label
+        # for the reader; it never changes the verdict.
         kinds = {(edges[k].radius, edges[k].convexity) for k in fc.near_edges}
-        info = {**info, "frac_over_tol": float(np.mean(best > tol))}
-        # docs/judge-design.md D-18: near edges with different radii a face
-        # may be a corner blend that isn't a rolling-ball surface at all.
-        (unverified if len(kinds) > 1 else failed).append(info)
+        failed.append({**info, "frac_over_tol": float(np.mean(best > tol)), "near_mixed_kinds": len(kinds) > 1})
     missing = [e.locator_index for k, e in enumerate(edges) if k not in covered]
     measured = {
         "max_residual": worst,
         "tol": tol,
         "new_faces": _cap(faces_out),
         "failed": _cap(failed),
-        "unverified_mixed": _cap(unverified),
         "edges_without_verified_face": missing,
     }
     if failed or missing:

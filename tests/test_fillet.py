@@ -17,6 +17,9 @@ import judge.checks.fillet  # noqa: F401  (registers F1-F5)
 from fixtures.bad import dropped_pcurve_surface, is_cylindrical, slid_face_surface
 from fixtures.builders import (
     BOX,
+    PARALLEL_MIXED,
+    parallel_mixed_box,
+    parallel_mixed_locators,
     arc_radius_box,
     box,
     box_edge_locator,
@@ -35,6 +38,7 @@ from fixtures.cases import context, fillet_case, groups_case
 from judge.brep import BrepModel, MalformedShapeError
 from judge.checks.base import ERROR, FAIL, NA, PASS, run_check
 from judge.checks.fillet_analysis import classify
+from judge.score.eligibility import DIAGNOSTIC, SCORED, scoring_eligibility
 from occt_ref import occt_fillet, occt_fillet_groups
 
 F = ["F1", "F2", "F3", "F4", "F5"]
@@ -275,30 +279,64 @@ def test_equal_radius_split_across_groups_is_the_same_fillet():
 
 @pytest.mark.parametrize("radii", [(4.0, 3.0, 2.0), (4.0, 4.0, 2.0)])
 def test_stock_occt_mixed_radius_corner(radii):
-    """Should pass, else a finding. The corner patch near edges of different
-    radii isn't a rolling-ball surface: F1 reports it as unverified_mixed
-    (D-18), it is not checked by F1. Every edge still needs its own
-    verified face."""
+    """The corner patch where edges of different radii meet isn't a
+    constant-radius blend of any of them, so F1 fails it: the checks have no
+    leniency (review H1). Whether that counts is eligibility's call, made
+    from the case and the base: these cases are diagnostic (D-18).
+    Everything else about the stock result should pass, else a finding."""
     locs = corner_locators()
     groups = {}
     for r, l in zip(radii, locs):
         groups.setdefault(r, []).append(l)
     groups = list(groups.items())
     res = run_groups(occt_fillet_groups(box(), groups), groups)
-    assert statuses(res) == [PASS] * 5, {c: (r.status, r.message) for c, r in res.items()}
-    assert len(res["F1"].measured["unverified_mixed"]) == 1
+    assert statuses(res) == [FAIL, PASS, PASS, PASS, PASS], {c: (r.status, r.message) for c, r in res.items()}
+    (patch,) = res["F1"].measured["failed"]
+    assert patch["near_mixed_kinds"]
     assert res["F1"].measured["edges_without_verified_face"] == []
+    assert scoring_eligibility(groups_case(groups), BrepModel(box()), 1e-4).status == DIAGNOSTIC
 
 
 def test_wrong_radius_in_one_group_fails_f1():
     """The result rounds all three edges at 4; the case asked for 3 on the
-    vertical edge. Its face is near edges of both radii, so it lands in
-    unverified_mixed rather than failed, but coverage still catches it:
-    the vertical edge has no verified face."""
+    vertical edge. Its face fails, and the vertical edge has no verified
+    face."""
     locs = corner_locators()
     res = run_groups(rounded_corner_box(R), [(R, locs[:2]), (3.0, locs[2:])])
     assert res["F1"].status == FAIL
+    assert res["F1"].measured["failed"]
     assert res["F1"].measured["edges_without_verified_face"] == [2]
+
+
+# ---- review H1: no leniency inside the check ------------------------------------
+
+PM_GROUPS = [(PARALLEL_MIXED["r_top"], parallel_mixed_locators()[:1]), (PARALLEL_MIXED["r_bottom"], parallel_mixed_locators()[1:])]
+PM_BASE = dict(base=box(PARALLEL_MIXED["L"], PARALLEL_MIXED["W"], PARALLEL_MIXED["H"]))
+
+
+def test_parallel_mixed_radii_exact_result_passes_and_is_scored():
+    """Two parallel edges of different radii that share no vertex: nothing
+    about a correct result needs leniency, so the case counts."""
+    res = run_groups(parallel_mixed_box(), PM_GROUPS, **PM_BASE)
+    assert statuses(res) == [PASS] * 5, {c: (r.status, r.message) for c, r in res.items()}
+    assert scoring_eligibility(groups_case(PM_GROUPS), BrepModel(PM_BASE["base"]), 1e-4).status == SCORED
+
+
+def test_h1_parabolic_blend_in_a_scored_mixed_radius_case_fails_f1():
+    """Known-bad (review H1). 39 of the top edge's 40 mm carry a parabola
+    instead of the arc, 0.18 mm off. The last millimetre is exact, so every
+    edge has a verified face; the parabola is tangent, so F2 is happy; F4
+    and F5 have nothing to say about a new face. Only the rolling-ball test
+    sees it, and it must not be excused because the junk faces also sit near
+    an edge of another radius."""
+    res = run_groups(parallel_mixed_box(junk_until=39.0), PM_GROUPS, **PM_BASE)
+    assert res["F1"].status == FAIL
+    m = res["F1"].measured
+    assert len(m["failed"]) == 2 and all(f["near_mixed_kinds"] for f in m["failed"])
+    assert m["edges_without_verified_face"] == []  # coverage alone would have passed it
+    assert m["max_residual"] > 0.1
+    assert [res[c].status for c in ("F2", "F3", "F4", "F5")] == [PASS] * 4  # nothing else catches it
+    assert "unverified_mixed" not in m
 
 
 def test_f_checks_error_when_locator_does_not_resolve_on_base():
