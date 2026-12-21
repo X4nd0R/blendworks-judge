@@ -1,0 +1,512 @@
+{
+  "stock_occt": "cadquery-ocp 8.0.1.1.0",
+  "cases": {
+    "rv-sliced-cylinder-r2": {
+      "eligibility": "scored",
+      "runner": {
+        "status": "ok"
+      },
+      "checks": {
+        "V1": {
+          "status": "pass",
+          "role": "scored"
+        },
+        "V2": {
+          "status": "pass",
+          "role": "scored"
+        },
+        "V3": {
+          "status": "pass",
+          "role": "scored"
+        },
+        "V4": {
+          "status": "pass",
+          "role": "scored"
+        },
+        "V5": {
+          "status": "pass",
+          "role": "scored",
+          "max_gap": 3.55e-14
+        },
+        "F1": {
+          "status": "fail",
+          "role": "diagnostic",
+          "max_residual": 0.0123,
+          "message": "1 new face(s) fail the rolling-ball test; requested edge(s) [0] have no verified fillet face"
+        },
+        "F2": {
+          "status": "pass",
+          "role": "scored",
+          "max_angle": 1.49e-05
+        },
+        "F3": {
+          "status": "fail",
+          "role": "scored",
+          "max_gap": 1.32e-05,
+          "message": "1 edge(s) where curve and face boundaries separate by > seam_tol"
+        },
+        "F4": {
+          "status": "pass",
+          "role": "scored"
+        },
+        "F5": {
+          "status": "pass",
+          "role": "scored",
+          "kept_faces_max_distance": 1.27e-13,
+          "far_base_max_distance": 1.61e-13
+        },
+        "F6": {
+          "status": "pass",
+          "role": "scored",
+          "max_radius_residual": 9.42e-06,
+          "max_normal_angle": 5.31e-06
+        },
+        "A1": {
+          "status": "n/a",
+          "role": "scored"
+        },
+        "M1": {
+          "status": "pass",
+          "role": "scored",
+          "hausdorff_judged": 4.82e-13
+        },
+        "M2": {
+          "status": "pass",
+          "role": "scored",
+          "hausdorff_judged": 3.2e-13
+        },
+        "M3": {
+          "status": "n/a",
+          "role": "scored"
+        }
+      },
+      "declared_vertex_tolerance_max": 9.56e-05
+    },
+    "rv-fused-cylinders-r1": {
+      "eligibility": "scored",
+      "runner": {
+        "status": "ok"
+      },
+      "checks": {
+        "V1": {
+          "status": "pass",
+          "role": "scored"
+        },
+        "V2": {
+          "status": "pass",
+          "role": "scored"
+        },
+        "V3": {
+          "status": "pass",
+          "role": "scored"
+        },
+        "V4": {
+          "status": "pass",
+          "role": "scored"
+        },
+        "V5": {
+          "status": "pass",
+          "role": "scored",
+          "max_gap": 1.7e-13
+        },
+        "F1": {
+          "status": "fail",
+          "role": "diagnostic",
+          "max_residual": 0.00132,
+          "message": "2 new face(s) fail the rolling-ball test; requested edge(s) [0, 1] have no verified fillet face"
+        },
+        "F2": {
+          "status": "pass",
+          "role": "scored",
+          "max_angle": 4.5e-05
+        },
+        "F3": {
+          "status": "pass",
+          "role": "scored",
+          "max_gap": 5.19e-06
+        },
+        "F4": {
+          "status": "pass",
+          "role": "scored"
+        },
+        "F5": {
+          "status": "pass",
+          "role": "scored",
+          "kept_faces_max_distance": 1.99e-15,
+          "far_base_max_distance": 1.99e-15
+        },
+        "F6": {
+          "status": "pass",
+          "role": "scored",
+          "max_radius_residual": 5.93e-06,
+          "max_normal_angle": 7.21e-06
+        },
+        "A1": {
+          "status": "n/a",
+          "role": "scored"
+        },
+        "M1": {
+          "status": "pass",
+          "role": "scored",
+          "hausdorff_judged": 9.64e-06
+        },
+        "M2": {
+          "status": "fail",
+          "role": "scored",
+          "hausdorff_judged": 2.07e-05,
+          "message": "variant differs from original by 2.07e-05 > meta_tol"
+        },
+        "M3": {
+          "status": "pass",
+          "role": "scored",
+          "hausdorff_judged": 3.02e-06
+        }
+      },
+      "declared_vertex_tolerance_max": 0.000135
+    },
+    "rv-pyramid-apex-r1p5": {
+      "eligibility": "scored",
+      "runner": {
+        "status": "ok"
+      },
+      "checks": {
+        "V1": {
+          "status": "pass",
+          "role": "scored"
+        },
+        "V2": {
+          "status": "pass",
+          "role": "scored"
+        },
+        "V3": {
+          "status": "pass",
+          "role": "scored"
+        },
+        "V4": {
+          "status": "pass",
+          "role": "scored"
+        },
+        "V5": {
+          "status": "pass",
+          "role": "scored",
+          "max_gap": 5.33e-15
+        },
+        "F1": {
+          "status": "fail",
+          "role": "diagnostic",
+          "max_residual": 0.0315,
+          "message": "1 new face(s) fail the rolling-ball test"
+        },
+        "F2": {
+          "status": "pass",
+          "role": "scored",
+          "max_angle": 1.54e-15
+        },
+        "F3": {
+          "status": "fail",
+          "role": "scored",
+          "max_gap": 0.000166,
+          "message": "8 edge(s) where curve and face boundaries separate by > seam_tol"
+        },
+        "F4": {
+          "status": "pass",
+          "role": "scored"
+        },
+        "F5": {
+          "status": "pass",
+          "role": "scored",
+          "kept_faces_max_distance": 2.51e-15,
+          "far_base_max_distance": 2.51e-15
+        },
+        "F6": {
+          "status": "fail",
+          "role": "scored",
+          "max_radius_residual": 0.0,
+          "max_normal_angle": 0.0,
+          "message": "1 new face(s) are not a radius-r tangent blend"
+        },
+        "A1": {
+          "status": "n/a",
+          "role": "scored"
+        },
+        "M1": {
+          "status": "fail",
+          "role": "scored",
+          "hausdorff_judged": 7.13e-05,
+          "message": "variant differs from original by 7.13e-05 > meta_tol"
+        },
+        "M2": {
+          "status": "fail",
+          "role": "scored",
+          "hausdorff_judged": 0.000328,
+          "message": "variant differs from original by 0.000328 > meta_tol"
+        },
+        "M3": {
+          "status": "fail",
+          "role": "scored",
+          "hausdorff_judged": 0.000116,
+          "message": "variant differs from original by 0.000116 > meta_tol"
+        }
+      },
+      "declared_vertex_tolerance_max": 0.00173
+    },
+    "rv-lbracket-convex-concave-r2": {
+      "eligibility": "diagnostic",
+      "runner": {
+        "status": "ok"
+      },
+      "checks": {
+        "V1": {
+          "status": "pass",
+          "role": "scored"
+        },
+        "V2": {
+          "status": "pass",
+          "role": "scored"
+        },
+        "V3": {
+          "status": "pass",
+          "role": "scored"
+        },
+        "V4": {
+          "status": "pass",
+          "role": "scored"
+        },
+        "V5": {
+          "status": "pass",
+          "role": "scored",
+          "max_gap": 7.38e-15
+        },
+        "F1": {
+          "status": "fail",
+          "role": "diagnostic",
+          "max_residual": 1.92,
+          "message": "1 new face(s) fail the rolling-ball test"
+        },
+        "F2": {
+          "status": "error",
+          "role": "scored",
+          "message": "AnalysisError: singular normal on face 7"
+        },
+        "F3": {
+          "status": "fail",
+          "role": "scored",
+          "max_gap": 2.72e-05,
+          "message": "1 edge(s) where curve and face boundaries separate by > seam_tol"
+        },
+        "F4": {
+          "status": "pass",
+          "role": "scored"
+        },
+        "F5": {
+          "status": "pass",
+          "role": "scored",
+          "kept_faces_max_distance": 0.0,
+          "far_base_max_distance": 0.0
+        },
+        "F6": {
+          "status": "fail",
+          "role": "scored",
+          "max_radius_residual": 0.0,
+          "max_normal_angle": 0.0,
+          "message": "1 new face(s) are not a radius-r tangent blend"
+        },
+        "A1": {
+          "status": "n/a",
+          "role": "scored"
+        },
+        "M1": {
+          "status": "fail",
+          "role": "scored",
+          "hausdorff_judged": 0.046,
+          "message": "variant differs from original by 0.046 > meta_tol"
+        },
+        "M2": {
+          "status": "fail",
+          "role": "scored",
+          "hausdorff_judged": 0.00153,
+          "message": "variant differs from original by 0.00153 > meta_tol"
+        },
+        "M3": {
+          "status": "pass",
+          "role": "scored",
+          "hausdorff_judged": 4.96e-10
+        }
+      },
+      "declared_vertex_tolerance_max": 0.0001
+    },
+    "rv-lbracket-oblique-end-r2": {
+      "eligibility": "scored",
+      "runner": {
+        "status": "ok"
+      },
+      "checks": {
+        "V1": {
+          "status": "pass",
+          "role": "scored"
+        },
+        "V2": {
+          "status": "pass",
+          "role": "scored"
+        },
+        "V3": {
+          "status": "pass",
+          "role": "scored"
+        },
+        "V4": {
+          "status": "pass",
+          "role": "scored"
+        },
+        "V5": {
+          "status": "pass",
+          "role": "scored",
+          "max_gap": 6.38e-13
+        },
+        "F1": {
+          "status": "pass",
+          "role": "diagnostic",
+          "max_residual": 0.0
+        },
+        "F2": {
+          "status": "pass",
+          "role": "scored",
+          "max_angle": 6.12e-17
+        },
+        "F3": {
+          "status": "fail",
+          "role": "scored",
+          "max_gap": 4.8e-05,
+          "message": "1 edge(s) where curve and face boundaries separate by > seam_tol"
+        },
+        "F4": {
+          "status": "pass",
+          "role": "scored"
+        },
+        "F5": {
+          "status": "pass",
+          "role": "scored",
+          "kept_faces_max_distance": 4.48e-13,
+          "far_base_max_distance": 4.48e-13
+        },
+        "F6": {
+          "status": "pass",
+          "role": "scored",
+          "max_radius_residual": 0.0,
+          "max_normal_angle": 0.0
+        },
+        "A1": {
+          "status": "n/a",
+          "role": "scored"
+        },
+        "M1": {
+          "status": "pass",
+          "role": "scored",
+          "hausdorff_judged": 4.9e-13
+        },
+        "M2": {
+          "status": "pass",
+          "role": "scored",
+          "hausdorff_judged": 1.45e-12
+        },
+        "M3": {
+          "status": "n/a",
+          "role": "scored"
+        }
+      },
+      "declared_vertex_tolerance_max": 7.13e-05
+    },
+    "rv-twisted-wedge-r2": {
+      "eligibility": "scored",
+      "runner": {
+        "status": "ok"
+      },
+      "checks": {
+        "V1": {
+          "status": "fail",
+          "role": "scored",
+          "message": "BRepCheck_Analyzer: invalid"
+        },
+        "V2": {
+          "status": "fail",
+          "role": "scored",
+          "message": "4 edges not shared by exactly 2 faces with opposite orientation"
+        },
+        "V3": {
+          "status": "pass",
+          "role": "scored"
+        },
+        "V4": {
+          "status": "fail",
+          "role": "scored",
+          "message": "volume -2126.43 not positive (floor 0.00209)"
+        },
+        "V5": {
+          "status": "pass",
+          "role": "scored",
+          "max_gap": 4.62e-14
+        },
+        "F1": {
+          "status": "fail",
+          "role": "diagnostic",
+          "max_residual": 10.1,
+          "message": "6 new face(s) fail the rolling-ball test; requested edge(s) [0] have no verified fillet face"
+        },
+        "F2": {
+          "status": "fail",
+          "role": "scored",
+          "max_angle": 0.0,
+          "message": "requested edge(s) lack a tangent seam on a support face"
+        },
+        "F3": {
+          "status": "pass",
+          "role": "scored",
+          "max_gap": 5.14e-06
+        },
+        "F4": {
+          "status": "pass",
+          "role": "scored"
+        },
+        "F5": {
+          "status": "pass",
+          "role": "scored",
+          "kept_faces_max_distance": 0.0,
+          "far_base_max_distance": 3.66e-15
+        },
+        "F6": {
+          "status": "fail",
+          "role": "scored",
+          "max_radius_residual": 4.25e-06,
+          "max_normal_angle": 2.55e-06,
+          "message": "5 new face(s) are not a radius-r tangent blend"
+        },
+        "A1": {
+          "status": "n/a",
+          "role": "scored"
+        },
+        "M1": {
+          "status": "pass",
+          "role": "scored",
+          "hausdorff_judged": 2.34e-14
+        },
+        "M2": {
+          "status": "fail",
+          "role": "scored",
+          "hausdorff_judged": 1.11e-05,
+          "message": "variant differs from original by 1.11e-05 > meta_tol"
+        },
+        "M3": {
+          "status": "n/a",
+          "role": "scored"
+        }
+      },
+      "declared_vertex_tolerance_max": 4.8e-05
+    },
+    "rv-thin-box-touching-fillets-r4": {
+      "eligibility": "scored",
+      "runner": {
+        "status": "failed",
+        "note": "BRepFilletAPI_MakeFillet: not done"
+      }
+    }
+  }
+}

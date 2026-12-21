@@ -307,7 +307,7 @@ Stock OCCT (cadquery-ocp 8.0.1) passes V1–V4 and F1–F5 on every case tried, 
 - a 3-edge box corner (sphere patch);
 - two edges meeting at a corner (mitre).
 
-Nothing for the Failure Atlas yet. The F-checks' first real findings will come from the J2 generator's sweeps (near-infeasible radii, face consumption). On mixed-radius corners at (4, 3, 2) and (4, 4, 2) stock OCCT passes everything except F1 on the corner patch; those cases are `diagnostic` (D-18).
+That was the picture before the oracle review. Its free-form and vertex cases did turn up stock failures: they are frozen in `corpus/visible/rv-*` and written up in `atlas/review-findings-stock-occt.md`. More will come from the J2 generator's sweeps (near-infeasible radii, face consumption). On mixed-radius corners at (4, 3, 2) and (4, 4, 2) stock OCCT passes everything except F1 on the corner patch; those cases are `diagnostic` (D-18).
 
 ### D-25 Faster exact geometry (settled)
 

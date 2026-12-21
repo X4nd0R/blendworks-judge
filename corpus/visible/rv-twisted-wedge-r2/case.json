@@ -1,0 +1,39 @@
+{
+  "id": "rv-twisted-wedge-r2",
+  "class": "single_edge",
+  "family": "twisted_wedge",
+  "params": {
+    "L": 30.0,
+    "W": 12.0,
+    "D": 12.0,
+    "h0": 0.6,
+    "h1": 1.5,
+    "radius": 2.0
+  },
+  "ops": [
+    {
+      "op": "fillet",
+      "radius": 2.0,
+      "edges": [
+        {
+          "midpoint": [
+            15.0,
+            0.0,
+            0.0
+          ],
+          "tangent": [
+            1.0,
+            0.0,
+            0.0
+          ]
+        }
+      ]
+    }
+  ],
+  "expect": {
+    "outcome": "success",
+    "analytic": null
+  },
+  "provenance": "hand",
+  "corpus_version": "0.1.0"
+}

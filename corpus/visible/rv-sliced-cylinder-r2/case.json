@@ -1,0 +1,38 @@
+{
+  "id": "rv-sliced-cylinder-r2",
+  "class": "single_edge",
+  "family": "cylinder_cut_by_tilted_plane",
+  "params": {
+    "R": 10.0,
+    "h": 40.0,
+    "z": 25.0,
+    "tilt": 0.5,
+    "radius": 2.0
+  },
+  "ops": [
+    {
+      "op": "fillet",
+      "radius": 2.0,
+      "edges": [
+        {
+          "midpoint": [
+            5.403023058681398,
+            8.414709848078965,
+            20.4030230586814
+          ],
+          "tangent": [
+            -0.8070482788846828,
+            0.5181997405743652,
+            -0.283093808512182
+          ]
+        }
+      ]
+    }
+  ],
+  "expect": {
+    "outcome": "success",
+    "analytic": null
+  },
+  "provenance": "hand",
+  "corpus_version": "0.1.0"
+}
