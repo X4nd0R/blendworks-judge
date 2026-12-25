@@ -613,3 +613,34 @@ def as_nurbs(shape):
     from OCP.BRepBuilderAPI import BRepBuilderAPI_NurbsConvert
 
     return BRepBuilderAPI_NurbsConvert(shape, True).Shape()
+
+
+# ---- bases of the stock-OCCT findings frozen in corpus/visible/rv-* ----------------
+
+
+def fused_cylinders(R1=6.0, h1=40.0, z1=-20.0, R2=4.0, len2=25.0):
+    """A cylinder of radius R1 about the z axis (from z1, height h1) fused
+    with one of radius R2 along +x from the origin. The two intersection
+    edges are free-form curves between two cylinders."""
+    a = BRepPrimAPI_MakeCylinder(gp_Ax2(gp_Pnt(0, 0, z1), gp_Dir(0, 0, 1)), R1, h1).Shape()
+    b = BRepPrimAPI_MakeCylinder(gp_Ax2(gp_Pnt(0, 0, 0), gp_Dir(1, 0, 0)), R2, len2).Shape()
+    return BRepAlgoAPI_Fuse(a, b).Shape()
+
+
+PYRAMID = dict(base=20.0, height=15.0)
+
+
+def square_pyramid(base=PYRAMID["base"], height=PYRAMID["height"]):
+    """Square pyramid on the plane y = 0, apex at (base/2, height, base/2)."""
+    from OCP.BRepPrimAPI import BRepPrimAPI_MakeWedge
+
+    return BRepPrimAPI_MakeWedge(base, height, base, base / 2, base / 2, base / 2, base / 2).Shape()
+
+
+def square_pyramid_apex_locators(base=PYRAMID["base"], height=PYRAMID["height"]):
+    out = []
+    for cx, cz in ((0.0, 0.0), (base, 0.0), (base, base), (0.0, base)):
+        d = (base / 2 - cx, height, base / 2 - cz)
+        n = math.sqrt(sum(c * c for c in d))
+        out.append({"midpoint": [(cx + base / 2) / 2, height / 2, (cz + base / 2) / 2], "tangent": [c / n for c in d]})
+    return out

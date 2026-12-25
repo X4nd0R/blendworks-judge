@@ -1,0 +1,49 @@
+{
+  "id": "rv-thin-box-touching-fillets-r4",
+  "class": "face_consumption",
+  "family": "thin_box_two_fillets_touching",
+  "params": {
+    "L": 40.0,
+    "W": 8.0,
+    "H": 20.0,
+    "radius": 4.0
+  },
+  "ops": [
+    {
+      "op": "fillet",
+      "radius": 4.0,
+      "edges": [
+        {
+          "midpoint": [
+            20.0,
+            0.0,
+            20.0
+          ],
+          "tangent": [
+            1.0,
+            0.0,
+            0.0
+          ]
+        },
+        {
+          "midpoint": [
+            40.0,
+            8.0,
+            10.0
+          ],
+          "tangent": [
+            0.0,
+            0.0,
+            1.0
+          ]
+        }
+      ]
+    }
+  ],
+  "expect": {
+    "outcome": "success",
+    "analytic": null
+  },
+  "provenance": "hand",
+  "corpus_version": "0.1.0"
+}
