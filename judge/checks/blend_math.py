@@ -268,3 +268,86 @@ def section_circle(f1, f2, s: int, r: float, E, T, iters: int = 25):
     F, parts, c = residual(x)
     done = alive & parts[0][3] & parts[1][3] & (np.max(np.abs(F), axis=1) < CONVERGED)
     return 0.5 * (c[0] + c[1]), x[0], x[1], parts[0][2], parts[1][2], done
+
+
+# ---- how fast the ideal blend's normal turns ------------------------------------------
+
+
+def _centres_and_planes(f1, f2, s, r, edge, X, T_like, family):
+    """Centre and plane normal of the blend's section through X (family
+    "ball": the ball touching both supports; "section": edge-normal)."""
+    if family == "ball":
+        C, n1, n2, ok = ball_centre_near(f1, f2, s, r, X, c0=X)
+        T = np.cross(n1, n2)
+        T /= np.maximum(np.linalg.norm(T, axis=1), 1e-300)[:, None]
+        E = C
+    else:
+        E, T, ok = edge_stations(edge, f1, f2, X)
+        C = np.zeros_like(E)
+        if ok.any():
+            C[ok], _, _, _, _, conv = section_circle(f1, f2, s, r, E[ok], T[ok])
+            ok[ok] = conv
+    if T_like is not None:
+        T = T * np.where(np.einsum("ij,ij->i", T, T_like) < 0, -1.0, 1.0)[:, None]
+    return E, C, T, ok
+
+
+def blend_turning_rate(edge, f1, f2, s: int, r: float, P, family: str):
+    """For points near the ideal blend: the largest rate, in rad/mm, at which
+    the ideal blend's normal turns there in any direction, and each point's
+    distance from that blend (inf where there is none).
+
+    The ideal blend is the family of section circles of radius r. Across it
+    the normal turns at about 1/r. Along it the rate depends on how the
+    centre curve bends, and it has no upper limit: near the inside of a tight
+    bend a correct blend turns as fast as the bend is tight. So the rate is
+    measured, on the ideal blend, at the point asked for. The largest rate in
+    any direction is the largest singular value of the map dS -> dN, from
+    central differences over neighbouring sections. Uses the base only.
+    """
+    P = np.asarray(P, dtype=float).reshape(-1, 3)
+    rate, off = np.zeros(len(P)), np.full(len(P), np.inf)
+    E, C, T, ok = _centres_and_planes(f1, f2, s, r, edge, P, None, family)
+    d = P - C
+    dist = np.linalg.norm(d, axis=1)
+    ok &= dist > 0.5 * r
+    off[ok] = np.abs(dist - r)[ok]
+    i = np.nonzero(ok)[0]
+    if len(i) == 0:
+        return rate, off
+    E, C, T, u = E[i], C[i], T[i], d[i] / dist[i][:, None]
+    h = 1e-4 * r
+    secs = {0: (C, T)}
+    good = np.ones(len(i), bool)
+    for m in (-2, -1, 1, 2):
+        _, Cm, Tm, okm = _centres_and_planes(f1, f2, s, r, edge, E + m * h * T, T, family)
+        secs[m] = (Cm, Tm)
+        good &= okm
+    psi = 1e-4
+
+    def frame(m):
+        Tm = secs[m][1]
+        a = u - np.einsum("ij,ij->i", u, Tm)[:, None] * Tm
+        a /= np.linalg.norm(a, axis=1)[:, None]
+        return a, np.cross(Tm, a)
+
+    fr = {m: frame(m) for m in secs}
+    S = lambda m, q: secs[m][0] + r * (np.cos(q) * fr[m][0] + np.sin(q) * fr[m][1])  # noqa: E731
+    Sq = lambda m, q: r * (np.cos(q) * fr[m][1] - np.sin(q) * fr[m][0])  # noqa: E731
+    St = lambda m, q: (S(m + 1, q) - S(m - 1, q)) / (2 * h)  # noqa: E731
+
+    def normal(m, q):
+        n = np.cross(Sq(m, q), St(m, q))
+        return n / np.maximum(np.linalg.norm(n, axis=1), 1e-300)[:, None]
+
+    A = np.stack([St(0, 0.0), Sq(0, 0.0)], axis=2)  # (n, 3, 2)
+    B = np.stack([(normal(1, 0.0) - normal(-1, 0.0)) / (2 * h), (normal(0, psi) - normal(0, -psi)) / (2 * psi)], axis=2)
+    I, III = np.einsum("nki,nkj->nij", A, A), np.einsum("nki,nkj->nij", B, B)
+    det = np.linalg.det(I)
+    good &= det > 1e-24
+    M = np.linalg.solve(np.where(good[:, None, None], I, np.eye(2)), III)
+    tr, dt = np.trace(M, axis1=1, axis2=2), np.linalg.det(M)
+    top = np.sqrt(np.maximum(0.0, tr / 2 + np.sqrt(np.maximum(0.0, tr * tr / 4 - dt))))
+    rate[i[good]] = top[good]
+    off[i[~good]] = np.inf
+    return rate, off

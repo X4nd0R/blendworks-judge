@@ -41,6 +41,7 @@ from OCP.collections import IndexedMap_TopoDS_Shape_TopTools_ShapeMapHasher as _
 from OCP.gp import gp_Pnt, gp_Pnt2d, gp_Vec, gp_Vec2d
 
 from judge.brep.io import read_brep
+from judge.brep.pieces import pieces_of
 from judge.geom.polygon import points_in_segments_evenodd
 from judge.geom.surfaces import (
     ConeSurf,
@@ -259,6 +260,11 @@ class FaceView:
     boundary: list[BoundaryCurve]
     seg_a: np.ndarray = field(default_factory=lambda: np.zeros((0, 2)))
     seg_b: np.ndarray = field(default_factory=lambda: np.zeros((0, 2)))
+
+    @cached_property
+    def pieces(self):
+        """The surface's own structure (judge/brep/pieces.py)."""
+        return pieces_of(self)
 
     @property
     def sign(self) -> float:

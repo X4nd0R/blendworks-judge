@@ -1,6 +1,7 @@
-"""Fillet geometry checks F1-F5 (docs/02_JUDGE_SPEC.md §3B).
+"""Fillet geometry checks F1-F6 (docs/02_JUDGE_SPEC.md §3B; F7 is in
+judge/checks/creases.py).
 
-All five are measured with our own math (judge/geom) against the base
+All of them are measured with our own math (judge/geom) against the base
 solid and the case; see judge/checks/fillet_analysis.py for the shared
 set-up and docs/judge-design.md §4 for the design decisions.
 """
@@ -24,6 +25,7 @@ from judge.checks.fillet_analysis import (
 )
 from judge.checks.blend_math import edge_stations, in_blend_gap, section_circle
 from judge.checks.corners import base_corners, corner_of_samples
+from judge.checks.creases import thin_piece_points
 from judge.geom.distance import distance_to_edge, distance_to_model
 
 F1_SAMPLES = 2000  # spec §3B: >= 2,000 points per fillet face
@@ -211,6 +213,16 @@ def blend_face_fit(base, edges, near, P, N, rtol, atol) -> dict:
     return out
 
 
+def _samples_in_every_piece(face):
+    """F1's grid, plus points in the pieces of the surface it steps over."""
+    _, P, N = face.sample(n_min=F1_SAMPLES)
+    uv = thin_piece_points(face, int(np.ceil(np.sqrt(F1_SAMPLES))))
+    if len(uv):
+        P1, N1, mag = face.outward(uv[:, 0], uv[:, 1])
+        P, N = np.vstack([P, P1[mag > 1e-12]]), np.vstack([N, N1[mag > 1e-12]])
+    return P, N
+
+
 @check("F6")
 def f6_constant_radius_blend(ctx: Context) -> CheckResult:
     """Constant-radius tangent blend: every new face is made of circular
@@ -230,6 +242,8 @@ def f6_constant_radius_blend(ctx: Context) -> CheckResult:
       distance r from its centre (``radius_tol``, a pure distance) and the
       surface normal's in-plane part must be radial (``angle_tol``).
 
+    Every polynomial piece of the surface is sampled, however narrow.
+
     Different faces of one result may use different families (edge-normal
     fillets meeting in a corner sphere). Where the angle between the
     supports is constant along the edge the two coincide. Everything a
@@ -248,7 +262,7 @@ def f6_constant_radius_blend(ctx: Context) -> CheckResult:
         if not fc.near_edges:
             failed.append({"face": fc.face, "reason": "new face near no requested edge"})
             continue
-        _, P, N = rf.sample(n_min=F1_SAMPLES)
+        P, N = _samples_in_every_piece(rf)
         info = {"face": fc.face, **blend_face_fit(ctx.base, edges, fc.near_edges, P, N, rtol, atol)}
         faces_out.append(info)
         if info["family"] is None:

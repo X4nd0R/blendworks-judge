@@ -166,6 +166,7 @@ _KEYS = {
     "F3": ["max_gap"],
     "F5": ["kept_faces_max_distance", "far_base_max_distance"],
     "F6": ["max_radius_residual", "max_normal_angle"],
+    "F7": ["max_excess", "max_closing_angle"],
     "M1": ["hausdorff_judged"],
     "M2": ["hausdorff_judged"],
     "M3": ["hausdorff_judged"],
