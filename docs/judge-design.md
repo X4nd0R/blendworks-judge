@@ -89,3 +89,31 @@ Plane, cylinder, cone, sphere and torus are projected in closed form. Anything e
 ### D-10 Hidden cases (settled)
 
 `LoadedCase.hidden` is true for anything under `corpus/hidden/`. Scorecard code (J2) must use it to strip ids, params and logs. Nothing in `judge/checks` prints case ids.
+
+---
+
+## 2. Check plumbing
+
+### D-11 Result statuses (proposed)
+
+The spec gives `pass | fail | error`. We add **`n/a`** for checks that don't apply to a case (A1 without a closed form, F-checks on an `infeasible` case). `n/a` is decided **from the case only, never from the result**, so a bad result can't make a check disappear. `error` (the Judge couldn't evaluate, including any exception inside a check) counts as not-pass. A Judge crash is never a pass (`judge/checks/base.py:run_check`).
+
+## 3. Validity (V1–V4)
+
+### D-12 V1 is OCCT's own verdict (settled by spec)
+
+`BRepCheck_Analyzer(shape).IsValid()`, in `judge/brep/occ_validity.py`. It's the only OCCT verdict in the Judge. Known-bad fixture: a vertex moved 1 µm off its edges (tolerance 1e-7). It fails V1 and passes V2–V4, which shows V1 catches something the independent checks don't.
+
+### D-13 V2: closed *and consistently oriented* (proposed; stricter than the spec's wording)
+
+Spec: "every edge shared by exactly 2 faces". We require every non-degenerate edge to be used exactly twice, **once FORWARD and once REVERSED**. A shell with one face flipped passes the literal wording but isn't a valid solid boundary, so it fails V2 here. Seam edges (cylinder, torus) are two uses of the same face and count as two. Degenerated edges (sphere poles) are excluded. They have no 3D extent.
+
+### D-14 V3: Euler–Poincaré for B-reps (proposed)
+
+Per shell: `V − E + F − (L − F) = 2(1 − g)`, with `L` = number of wires (inner loops count) and degenerated edges excluded from `E`. Verified on box (g=0), sphere (poles), cylinder, torus (g=1), and a box with a through-hole (g=1). A non-integer or negative per-shell genus is a fail, never rounded. Expected genus = `expect.genus` if the case sets it, else the base solid's genus (a fillet never changes genus).
+
+### D-15 V4: volume by our own integrator (proposed; floor is open)
+
+- Solid count must equal `expect.solids` (default 1).
+- Volume comes from `judge/geom/integrals.py`: the divergence theorem, with each trimmed face's integral turned into a pcurve boundary integral by Green's theorem. Exact to ≤ 5e-16 relative on box, cylinder, cone, sphere, torus, constructed fillet and holed box, plain and rotated. No tessellation, no `BRepGProp`.
+- **Open:** "positive volume" is implemented as `V > volume_rel_tol × V_base` rather than `V > 0`, so a sliver of a result can't pass. That reuses the spec's `volume_rel_tol` for a second purpose. Confirm, or give V4 its own constant.
