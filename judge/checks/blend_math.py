@@ -16,7 +16,7 @@ from __future__ import annotations
 
 import numpy as np
 
-from judge.geom.distance import distance_to_edge, project_to_face_surface
+from judge.geom.distance import distance_to_edge, project_to_support
 
 # Newton residuals below this (mm) count as converged: five orders below the
 # tightest scoring tolerance, far above rounding on parts of ordinary size.
@@ -27,7 +27,7 @@ def signed_distance_and_normal(face, C):
     """Signed distance from points to a face's untrimmed surface (positive on
     the outward side), and the outward unit normal at each foot."""
     C = np.asarray(C, dtype=float).reshape(-1, 3)
-    uv, foot, _ = project_to_face_surface(face, C)
+    uv, foot, _ = project_to_support(face, C)
     _, n, mag = face.outward(uv[:, 0], uv[:, 1])
     return np.einsum("ij,ij->i", C - foot, n), n, mag
 
@@ -42,7 +42,7 @@ def _solve3(J, F):
     return d, ok
 
 
-def ball_centre_near(f1, f2, s: int, r: float, Q, c0=None, iters: int = 60):
+def ball_centre_near(f1, f2, s: int, r: float, Q, c0=None, iters: int = 60, max_step=None):
     """For each query point q, the point c of the ball-centre curve of
     (f1, f2, s, r) whose normal plane contains q:
 
@@ -50,6 +50,10 @@ def ball_centre_near(f1, f2, s: int, r: float, Q, c0=None, iters: int = 60):
 
     with tau = n1 x n2 the curve's tangent. Newton from ``c0`` (default: q
     itself), using grad(sd_i) = n_i. For two planes one step is exact.
+    ``max_step`` (scalar or one per point) bounds each step, default 4 r.
+
+    With r = 0 the curve is the supports' own intersection, i.e. the sharp
+    edge and its natural continuation past its ends.
 
     Returns (c, n1, n2, converged). n1, n2 are the supports' outward normals
     at the feet of c, so the ball centred at c touches the supports at
@@ -58,6 +62,7 @@ def ball_centre_near(f1, f2, s: int, r: float, Q, c0=None, iters: int = 60):
     Q = np.asarray(Q, dtype=float).reshape(-1, 3)
     c = Q.copy() if c0 is None else np.asarray(c0, dtype=float).reshape(-1, 3).copy()
     target = -s * r
+    limit = np.broadcast_to(4.0 * r if max_step is None else max_step, len(Q))
     alive = np.ones(len(Q), bool)
     for _ in range(iters):
         sd1, n1, m1 = signed_distance_and_normal(f1, c)
@@ -73,7 +78,7 @@ def ball_centre_near(f1, f2, s: int, r: float, Q, c0=None, iters: int = 60):
         alive &= ok
         # Keep steps bounded: far from the curve the linear model is poor.
         step = np.linalg.norm(d, axis=1)
-        d *= np.minimum(1.0, 4.0 * r / np.where(step > 0, step, 1.0))[:, None]
+        d *= np.minimum(1.0, limit / np.where(step > 0, step, 1.0))[:, None]
         c = c + np.where(alive[:, None], d, 0.0)
     sd1, n1, _ = signed_distance_and_normal(f1, c)
     sd2, n2, _ = signed_distance_and_normal(f2, c)
@@ -115,35 +120,59 @@ def in_blend_gap(f1, f2, s: int, r: float, Q, tol: float) -> np.ndarray:
 # ---- sections normal to the edge ------------------------------------------------
 
 
-def edge_stations(edge, P):
+def edge_stations(edge, f1, f2, P):
     """For each point, the station of the edge whose normal plane contains it:
-    the point E on the edge's curve with (p - E) . T = 0, T the unit tangent.
+    the point E with (p - E) . T = 0, T the unit tangent at E.
 
-    A line or circle is used as the whole curve, so a point beyond the end of
-    a straight edge (a fillet running out through a slanted face) still has
-    a station. Any other curve has no natural extension: points past its ends
-    come back with ok = False.
+    Between the edge's ends E is on the edge's curve. A blend can run past
+    them (a fillet running out through a slanted face), so the edge has to
+    continue. An edge is where its two supports f1 and f2 meet, and that is
+    what continues it: past an end, E is on the intersection of the untrimmed
+    supports and T = n1 x n2, whatever kind of curve the edge is stored as.
+    For two planes that's the same line, for a plane across a cylinder the
+    same circle.
 
     Returns (E, T, ok).
     """
     P = np.asarray(P, dtype=float).reshape(-1, 3)
+    lo, hi = min(edge.t0, edge.t1), max(edge.t0, edge.t1)
     spec = edge.analytic
     if spec is not None and spec[0] == "line":
         _, P0, D = spec
         t = (P - P0) @ D
-        return P0 + t[:, None] * D, np.repeat(D[None], len(P), 0), np.ones(len(P), bool)
-    if spec is not None and spec[0] == "circle":
+        ok = np.ones(len(P), bool)
+    elif spec is not None and spec[0] == "circle":
         _, C, X, Y, R = spec
         x, y = (P - C) @ X, (P - C) @ Y
-        rho = np.hypot(x, y)
-        ok = rho > 1e-9 * R
-        c, sn = np.where(ok, x / np.where(ok, rho, 1), 1.0), np.where(ok, y / np.where(ok, rho, 1), 0.0)
-        return C + R * (c[:, None] * X + sn[:, None] * Y), -sn[:, None] * X + c[:, None] * Y, ok
-    _, E, t = distance_to_edge(P, edge)
-    _, D1, _ = edge.eval_d2(t)
+        ok = np.hypot(x, y) > 1e-9 * R
+        # The angle in the turn that starts at lo. Past hi, go to the nearer end.
+        t = lo + np.mod(np.arctan2(y, x) - lo, 2 * np.pi)
+        t = np.where(t - hi > lo + 2 * np.pi - t, t - 2 * np.pi, t)
+    else:
+        _, E, t = distance_to_edge(P, edge)
+        D1 = edge.eval_d2(t)[1]
+        T = D1 / np.linalg.norm(D1, axis=1)[:, None]
+        ok = np.abs(np.einsum("ij,ij->i", P - E, T)) <= 1e-9 * (1.0 + np.linalg.norm(P - E, axis=1))
+        at_end = (t == lo) | (t == hi)
+        # Closest to an end without being square to it: past that end.
+        t = np.where(at_end & ~ok, np.where(t == lo, lo - 1.0, hi + 1.0), t)
+        ok |= at_end
+    past = ok & ((t < lo) | (t > hi))
+    E, D1, _ = edge.eval_d2(np.clip(t, lo, hi))
     T = D1 / np.linalg.norm(D1, axis=1)[:, None]
-    off = np.abs(np.einsum("ij,ij->i", P - E, T))
-    return E, T, off <= 1e-9 * (1.0 + np.linalg.norm(P - E, axis=1))
+    if past.any():
+        E[past], T[past], ok[past] = _continue_edge(f1, f2, E[past], T[past], P[past])
+    return E, T, ok
+
+
+def _continue_edge(f1, f2, E_end, T_end, P):
+    """Stations past an edge's end, on the intersection of its supports.
+    Newton from the end's tangent line."""
+    along = np.einsum("ij,ij->i", P - E_end, T_end)
+    reach = np.linalg.norm(P - E_end, axis=1)
+    E, n1, n2, ok = ball_centre_near(f1, f2, 1, 0.0, P, c0=E_end + along[:, None] * T_end, max_step=np.maximum(reach, 1e-9))
+    tau = np.cross(n1, n2)
+    return E, tau / np.maximum(np.linalg.norm(tau, axis=1), 1e-300)[:, None], ok
 
 
 def _trace_normal(face, x, T):

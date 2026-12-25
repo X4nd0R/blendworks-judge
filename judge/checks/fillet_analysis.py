@@ -34,7 +34,7 @@ import numpy as np
 from judge.cases.locator import locate_all
 from judge.checks.base import Context
 from judge.geom.curves import param_at_arc_fraction
-from judge.geom.distance import distance_to_edge, project_to_face_surface
+from judge.geom.distance import distance_to_edge, project_to_face_surface, project_to_support
 
 # Arc-length fractions at which a requested edge's local geometry
 # (convexity, wedge angle) is sampled.
@@ -256,7 +256,7 @@ def classify(ctx: Context) -> FilletAnalysis:
 def signed_distance_to_surface(face, C):
     """Signed distance from points to a face's *untrimmed* surface, positive
     on the outward side."""
-    uv, foot, _ = project_to_face_surface(face, C)
+    uv, foot, _ = project_to_support(face, C)
     _, n, _ = face.outward(uv[:, 0], uv[:, 1])
     return np.einsum("ij,ij->i", C - foot, n)
 

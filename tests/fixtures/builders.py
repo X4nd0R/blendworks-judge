@@ -769,3 +769,43 @@ def rounded_pyramid_apex(r, base=PYRAMID["base"], height=PYRAMID["height"]):
     # The sphere's seam and poles are turned away from the cap.
     ball = BRepPrimAPI_MakeSphere(gp_Ax2(gp_Pnt(*c), gp_Dir(1, 0, 0), gp_Dir(0, -1, 0)), r).Shape()
     return BRepAlgoAPI_Cut(mitred_pyramid_apex(r, base, height), BRepAlgoAPI_Cut(cone, ball).Shape()).Shape()
+
+
+# ---- blends that run past the end of their edge (docs/oracle-review-2.md N3) -----------
+
+OBLIQUE_WEDGE = dict(x=22.0, normal=(1.0, -0.35, -0.5))
+
+
+def oblique_end_wedge(r=None):
+    """``twisted_wedge`` sawn off by a plane that leans out over its sharp
+    edge. The edge ends at x = 22; further from it the solid goes on, so the
+    blend (still the exact edge-normal one, cut by the same plane) reaches
+    about 0.6 mm past the edge's end."""
+    return cut_by_plane(twisted_wedge(r), (OBLIQUE_WEDGE["x"], 0.0, 0.0), OBLIQUE_WEDGE["normal"])
+
+
+def oblique_end_wedge_locator():
+    return {"midpoint": [OBLIQUE_WEDGE["x"] / 2, 0.0, 0.0], "tangent": [1.0, 0.0, 0.0]}
+
+
+OBLIQUE_TURNED = dict(point=(1.0, 0.0, 0.0), normal=(1.0, 0.3, 0.4))
+
+
+def oblique_end_turned_part(concave_r=None):
+    """``turned_part`` with a slice sawn off obliquely, so its junction circle
+    is an arc with two ends and the (exact, torus) blend runs past both."""
+    return cut_by_plane(turned_part(concave_r=concave_r), OBLIQUE_TURNED["point"], OBLIQUE_TURNED["normal"])
+
+
+def oblique_end_turned_arc():
+    """(first, last) angle of the junction arc that is left. On the circle
+    of radius R at height tp the cut is a cos(phi) + b sin(phi) = q / R."""
+    (a, b, c), (x0, _, _) = OBLIQUE_TURNED["normal"], OBLIQUE_TURNED["point"]
+    q = a * x0 - c * TURNED["tp"]
+    mid, half = math.atan2(b, a), math.acos(q / (TURNED["R"] * math.hypot(a, b)))
+    return mid + half, mid - half + 2 * math.pi
+
+
+def oblique_end_turned_locator():
+    phi, R = sum(oblique_end_turned_arc()) / 2, TURNED["R"]
+    return {"midpoint": [R * math.cos(phi), R * math.sin(phi), TURNED["tp"]], "tangent": [-math.sin(phi), math.cos(phi), 0.0]}

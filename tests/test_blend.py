@@ -335,7 +335,7 @@ def test_section_circle_on_plane_and_cylinder():
     assert e.convexity == -1
     phi = np.linspace(0.1, 6.0, 12)
     P = np.column_stack([20 * np.cos(phi), 20 * np.sin(phi), 0 * phi + 3.0])
-    E, T, ok = edge_stations(be, P)
+    E, T, ok = edge_stations(be, f1, f2, P)
     assert ok.all()
     C, *_, conv = section_circle(f1, f2, -1, 2.0, E, T)
     assert conv.all()
@@ -345,20 +345,20 @@ def test_section_circle_on_plane_and_cylinder():
     assert np.allclose(np.linalg.norm(E - C, axis=1), 2.0 * math.sqrt(2))  # centre is r*sqrt(2) from the edge
 
 
-def test_stations_of_a_straight_edge_extend_past_its_ends_but_a_free_curve_does_not():
+def test_stations_are_square_to_the_edge_whatever_curve_it_is():
     ctx = ctx_for(filleted_box(R))
-    *_, be = _edge(ctx)
+    _, f1, f2, be = _edge(ctx)
     P = np.array([[-5.0, 1.0, H - 1.0], [L + 5.0, 2.0, H - 2.0], [L / 2, 1.0, H]])
-    E, T, ok = edge_stations(be, P)
+    E, T, ok = edge_stations(be, f1, f2, P)
     assert ok.all() and np.allclose(E[:, 0], P[:, 0]) and np.allclose(np.abs(T[:, 0]), 1.0)
     # The twisted wedge's sharp edge is stored as a Bezier curve after sewing
     # only if the sewing kept that copy; either way interior points have stations.
-    *_, be = _edge(twisted_ctx(twisted_wedge(RT)))
-    E, T, ok = edge_stations(be, np.array([[10.0, 1.0, 1.0]]))
+    _, f1, f2, be = _edge(twisted_ctx(twisted_wedge(RT)))
+    E, T, ok = edge_stations(be, f1, f2, np.array([[10.0, 1.0, 1.0]]))
     assert ok.all() and np.allclose(E, [[10.0, 0.0, 0.0]], atol=1e-9)
     base, loc = sliced_cylinder(), sliced_cylinder_locator()
     ctx = ctx_for(base, r=2.0, locs=(loc,), base=base)
-    *_, be = _edge(ctx)
+    _, f1, f2, be = _edge(ctx)
     assert be.analytic is None  # an ellipse: no closed form here, handled by the general path
-    E, T, ok = edge_stations(be, np.array(loc["midpoint"])[None] + 0.3 * np.cross(loc["tangent"], [0.0, 0.0, 1.0]))
+    E, T, ok = edge_stations(be, f1, f2, np.array(loc["midpoint"])[None] + 0.3 * np.cross(loc["tangent"], [0.0, 0.0, 1.0]))
     assert ok.all() and np.allclose(E, [loc["midpoint"]], atol=1e-9)
