@@ -58,6 +58,8 @@ Open points:
 
 The schema accepts a list of ops (spec shape). The Phase 1 checks support **exactly one fillet op** and return `error` otherwise: a second op's edges would be located on the first op's result, which the Judge doesn't have. Options: keep cases single-op, or have the runner emit intermediate results. Recommend single-op for Phase 1.
 
+**Consequence found in PR4:** the spec's `vertex_blend` family includes *mixed radii at a corner*, which a single op (one radius) can't express. Two ways out: (a) read `ops` as radius groups of **one simultaneous** fillet operation (OCCT's `MakeFillet` takes per-edge radii in one call), or (b) a contract change. The F-check analysis already carries a radius per edge, so (a) would be a small change on the Judge side. Until decided, that family can't be generated.
+
 ### D-06 Constants that aren't in `tolerances.toml` (open)
 
 `tolerances.toml` holds exactly the seven spec values, copied verbatim. A few numbers in code also affect verdicts:
@@ -117,3 +119,103 @@ Per shell: `V − E + F − (L − F) = 2(1 − g)`, with `L` = number of wires 
 - Solid count must equal `expect.solids` (default 1).
 - Volume comes from `judge/geom/integrals.py`: the divergence theorem, with each trimmed face's integral turned into a pcurve boundary integral by Green's theorem. Exact to ≤ 5e-16 relative on box, cylinder, cone, sphere, torus, constructed fillet and holed box, plain and rotated. No tessellation, no `BRepGProp`.
 - **Open:** "positive volume" is implemented as `V > volume_rel_tol × V_base` rather than `V > 0`, so a sliver of a result can't pass. That reuses the spec's `volume_rel_tol` for a second purpose. Confirm, or give V4 its own constant.
+
+## 4. Fillet geometry (F1–F5)
+
+Shared set-up lives in `judge/checks/fillet_analysis.py`; the checks are in `judge/checks/fillet.py`.
+
+### D-16 What the F-checks know, and from where (proposed)
+
+Everything about a requested edge comes from the **base** solid and the case, never from the result:
+
+- **Supports:** the two faces of the located base edge (an edge with ≠ 2 distinct faces is an `error`).
+- **Convexity** `s`: at 9 points along the edge (arc-length fractions 0.1–0.9), step a hair (`1e-3·r`) into support 1 along `n1 × T`, using our own trimming test to pick the side, and check where support 2's outward normal points. Convex: the ball centre is inside the solid (`c = p − r·n`). Concave: outside (`c = p + r·n`). If convexity changes along the edge, that's an `error`.
+- **Wedge angle** `α = π − ∠(n1, n2)` at each of those points. The contact distance is `r / tan(α/2)` and the gap from the old edge to the ideal fillet is `r / sin(α/2) − r`.
+
+Result faces are classified as **kept** (all ≈200 samples lie within `max(10·meta_tol, 1e-3·r)` of some base face's *untrimmed* surface, normals within `acos 0.999`) or **new**. Classification only routes faces to the right strict test. It never passes anything by itself: kept faces are measured strictly by F5, new faces by F1.
+
+A new face is attributed to every requested edge that has at least one sample within `1.25 ×` its contact distance.
+
+### D-17 F1 rolling ball (proposed)
+
+For each new face, sample ≥ 2,000 interior points (UV grid cell centres, trimmed by our polygon test). For each sample `p` with outward normal `n`, and each attributed edge, compute the centre `c = p − s·r·n` and its signed distances to the edge's two **untrimmed** support surfaces. Both must equal `−s·r` within `radius_tol`. A sample is OK if some attributed edge fits. The face passes if every sample is OK.
+
+F1 also fails if:
+- a new face is near **no** requested edge (junk geometry, or the wrong edge was filleted), or
+- some requested edge has **no** verified face (nothing was filleted there).
+
+Resolution: an exact arc of radius `R + dr` checked against `R` has worst residual `dr`, so F1 flips between `dr = 5e-6` (pass) and `2e-5` (fail) (`tests/test_fillet.py`). The worst point is at the arc's end and the samples are interior, so a defect just over `radius_tol` can measure ~2% low. **Open:** whether to add samples on the face boundary.
+
+Untrimmed supports are used because the ball touches the support's *surface*. Near the ends of an edge, the trimmed support face may end before the contact line does.
+
+### D-18 F1 near edges of different radii (open)
+
+A face near edges with different `(r, s)` that fits none of them is reported as `unverified_mixed`, not `fail`. This is the corner patch of a mixed-radius vertex blend, which isn't a rolling-ball surface at all. Coverage still requires every edge to have *some* verified face. Today a single-op case can't produce this (D-05). Before mixed-radius cases exist, we need an independent test for corner patches (the SDF oracle O1 is the natural one).
+
+### D-19 F2: which seams are scored (proposed)
+
+- **Scored (contact seams):** a seam between a new face and a kept face that lies on a support surface of an edge the new face is attributed to. The angle between oriented outward normals (`atan2(|n1×n2|, n1·n2)`, at 65 interior points, each side's normal from *our* projection of the seam point onto that face) must be ≤ `angle_tol`. Every requested edge needs a checked tangent contact seam on **both** supports, otherwise F2 fails.
+- **Not scored:** a new face against a kept face that isn't a support, such as a fillet ending against an end face. Those seams aren't supposed to be tangent.
+- **Reported, not scored:** fillet–fillet seams. Rolling-ball corners (sphere patch against cylinders) are G1, but a two-edge mitre is not (stock OCCT and the exact geometry both meet at 90°). **Open:** score these once we can tell which seams *should* be smooth (e.g. tangent edge chains).
+
+Resolution: a kink of `θ` at the front seam flips between `5e-5` (pass) and `2e-4` (fail).
+
+### D-20 F3: all edges, at a shared parameter (proposed; stricter than "seams")
+
+For **every** non-degenerate edge of the result, at 65 parameters including the ends, compare the 3D curve `C(t)` with `S_f(pc_f(t))` for every pcurve of that edge (seam edges have two on one face). The maximum pairwise distance must be ≤ `seam_tol`.
+
+- Measuring at the *same* `t` is what a BREP edge means (same-parameter). An edge whose pcurve is parametrised differently shows as a gap and fails.
+- All edges, not just fillet seams: the kernel rebuilds the faces next to a fillet too, and a gap anywhere is a gap.
+- F3 doesn't depend on the case, so it still runs (and can pass) when the case can't be analysed.
+
+The known-bad fixture slides the fillet cylinder by 1e-3 mm along its own axis. The point set is unchanged, so F1, F2 and F5 pass and only F3 (and V1) fail. It flips between 5e-6 and 2e-5.
+
+**Robustness finding:** a face whose surface was swapped loses its pcurves (OCCT keys them by surface), and constructing `BRepAdaptor_Curve2d` on that face **segfaults the process**. `BrepModel` now checks for a 3D curve, a surface and every pcurve first, and raises `MalformedShapeError`. The scorer should still run each result in its own process, because one hostile `result.brep` shouldn't be able to take down the scoring of others (J3 / `pipeline/`).
+
+### D-21 F4: the sharp edge is gone (proposed)
+
+Both parts must hold:
+
+- **(a)** The case's locator doesn't resolve on the result: no result edge within `locator_tol` with a matching tangent.
+- **(b)** The base edge's points (arc-length 0.1–0.9) are at least **half the ideal gap** (`0.5·(r/sin(α/2) − r)`) from the result. Distance is measured only to new faces and kept faces on this edge's supports, so a nearby end face can't make a short edge look sharp.
+
+(b) is the one that matters. It catches a token fillet (1e-3 where 4 was asked) that (a) misses, and a sharp edge that was split into pieces. For a convex fillet the true distance is exactly the gap. Any extra material removed nearby only increases it, so 0.5 is a margin against false fails, not a precision test (F1 does precision).
+
+### D-22 F5: nothing else changed (proposed; tolerance is open)
+
+- **(b)** Every kept result face must lie inside the trimmed base face(s) it sits on.
+- **(c)** Every base-face sample farther than `1.5 ×` the contact distance from all requested edges must lie on the result.
+
+Both use our trimmed distances, ≈400 samples per face, and must be ≤ `meta_tol`. Resolution: moving the far bottom face flips between 5e-6 and 2e-5.
+
+**Open:** the spec gives F5 no tolerance. We use `meta_tol` (1e-5, "geometric sameness" in M1–M3). Confirm, or add an `f5_tol` at calibration.
+
+### D-23 Constants added in this PR (open, see D-06)
+
+| Constant | Where | Value | Role |
+|---|---|---|---|
+| `CLASSIFY_ABS`, `CLASSIFY_REL`, `CLASSIFY_COS` | `fillet_analysis.py` | 10·meta_tol, 1e-3·r, 0.999 | routing only |
+| `PROXIMITY` | `fillet_analysis.py` | 1.25 × contact distance | attributes new faces to edges |
+| `F1_SAMPLES` | `fillet.py` | 2000 | spec minimum |
+| `SEAM_SAMPLES` | `fillet.py` | 65 | per edge, F2/F3 |
+| `F4_GAP_FRACTION` | `fillet.py` | 0.5 | margin, see D-21 |
+| `F5_FAR` | `fillet.py` | 1.5 × contact distance | where "unchanged" starts |
+
+### D-24 Stock OCCT results so far (informational)
+
+Stock OCCT (cadquery-ocp 8.0.1) passes V1–V4 and F1–F5 on every case tried, with residuals around 1e-15:
+- a box edge;
+- concave and convex circular edges on a turned part (torus fillets);
+- a 3-edge box corner (sphere patch);
+- two edges meeting at a corner (mitre).
+
+Nothing for the Failure Atlas yet. The F-checks' first real findings will come from the J2 generator's sweeps (near-infeasible radii, face consumption, mixed radii once D-05 is settled).
+
+### D-25 Faster exact geometry (settled)
+
+Two changes to the geometry code, both giving the same answers as before:
+- The point-in-polygon test buckets segments by v-range, and the point-to-polyline distance prunes blocks of segments with bounding boxes. Both are exact and are tested equal to brute force (bit-for-bit).
+- Line and circle curves and pcurves are evaluated in numpy from the parameters OCCT reports, tested against the OCCT adaptors to 1e-12 on rotated and mirrored parts.
+
+Together these took a turned part from ≈11 s to ≈0.5 s.
+

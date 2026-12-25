@@ -17,6 +17,7 @@ from OCP.BRep import BRep_Tool
 from OCP.BRepAdaptor import BRepAdaptor_Curve, BRepAdaptor_Curve2d, BRepAdaptor_Surface
 from OCP.BRepTools import BRepTools
 from OCP.GeomAbs import (
+    GeomAbs_Circle,
     GeomAbs_Cone,
     GeomAbs_Cylinder,
     GeomAbs_Line,
@@ -58,6 +59,12 @@ from judge.geom.surfaces import (
 # point across a face boundary by a measurable amount.
 UV_POLY_TOL = 1e-7
 EDGE_POLY_TOL = 1e-6
+
+
+class MalformedShapeError(ValueError):
+    """The shape lacks geometry a valid B-rep must carry (a 3D curve, a
+    surface, a pcurve). Raised before OCCT would dereference a null handle
+    and take the whole process down."""
 
 
 def _xyz(p) -> np.ndarray:
@@ -129,6 +136,45 @@ def surface_of(adaptor: BRepAdaptor_Surface, uv_bounds) -> Surface:
     )
 
 
+def _eval_analytic(spec, t):
+    """Lines and circles evaluated in numpy from parameters OCCT reports.
+    Same parametrisation as OCCT's (line: P0 + t D; circle: angle), checked
+    against the adaptors in tests/test_geom.py."""
+    t = t[:, None]
+    if spec[0] == "line":
+        _, P0, D = spec
+        return P0 + t * D, np.repeat(D[None], len(t), 0), np.zeros((len(t), len(D)))
+    _, C, X, Y, R = spec
+    c, s = np.cos(t), np.sin(t)
+    return C + R * (c * X + s * Y), R * (-s * X + c * Y), -R * (c * X + s * Y)
+
+
+def _analytic_3d(ad: BRepAdaptor_Curve):
+    k = ad.GetType()
+    if k == GeomAbs_Line:
+        ln = ad.Line()
+        return ("line", _xyz(ln.Location()), _xyz(ln.Direction()))
+    if k == GeomAbs_Circle:
+        c = ad.Circle()
+        ax = c.Position()
+        return ("circle", _xyz(ax.Location()), _xyz(ax.XDirection()), _xyz(ax.YDirection()), c.Radius())
+    return None
+
+
+def _analytic_2d(c2d: BRepAdaptor_Curve2d):
+    k = c2d.GetType()
+    if k == GeomAbs_Line:
+        ln = c2d.Line()
+        p, d = ln.Location(), ln.Direction()
+        return ("line", np.array([p.X(), p.Y()]), np.array([d.X(), d.Y()]))
+    if k == GeomAbs_Circle:
+        c = c2d.Circle()
+        ax = c.Position()
+        p, x, y = ax.Location(), ax.XDirection(), ax.YDirection()
+        return ("circle", np.array([p.X(), p.Y()]), np.array([x.X(), x.Y()]), np.array([y.X(), y.Y()]), c.Radius())
+    return None
+
+
 @dataclass
 class EdgeView:
     index: int
@@ -141,6 +187,7 @@ class EdgeView:
     polyline: np.ndarray = field(default_factory=lambda: np.zeros((0, 3)))
     params: np.ndarray = field(default_factory=lambda: np.zeros(0))
     _adaptor: BRepAdaptor_Curve | None = None
+    _analytic: tuple | None = None  # ("line", P0, D) | ("circle", C, X, Y, R)
 
     @property
     def closed(self) -> bool:
@@ -149,6 +196,8 @@ class EdgeView:
     def eval_d2(self, t):
         """Points, first and second derivatives at parameters t (n,)."""
         t = np.atleast_1d(np.asarray(t, dtype=float))
+        if self._analytic is not None:
+            return _eval_analytic(self._analytic, t)
         P, D1, D2 = np.empty((len(t), 3)), np.empty((len(t), 3)), np.empty((len(t), 3))
         if self._adaptor is None:
             raise ValueError("degenerated edge has no 3D curve")
@@ -171,10 +220,14 @@ class BoundaryCurve:
     t0: float
     t1: float
     _c2d: BRepAdaptor_Curve2d
+    _analytic: tuple | None = None
 
     def eval_uv(self, t):
         """UV points and dUV/dt at parameters t."""
         t = np.atleast_1d(np.asarray(t, dtype=float))
+        if self._analytic is not None:
+            P, D1, _ = _eval_analytic(self._analytic, t)
+            return P, D1
         uv, duv = np.empty((len(t), 2)), np.empty((len(t), 2))
         p, d = gp_Pnt2d(), gp_Vec2d()
         for i, ti in enumerate(t):
@@ -366,8 +419,11 @@ class BrepModel:
                 v_last=self._vmap.FindIndex(v2) - 1 if not v2.IsNull() else -1,
             )
             if not deg:
+                if BRep_Tool.Curve_s(e, 0.0, 0.0) is None:
+                    raise MalformedShapeError(f"edge {i - 1} has no 3D curve")
                 ad = BRepAdaptor_Curve(e)
                 ev._adaptor = ad
+                ev._analytic = _analytic_3d(ad)
                 ev.t0, ev.t1 = ad.FirstParameter(), ad.LastParameter()
                 ev.polyline, ev.params = _edge_polyline(ev)
             self.edges.append(ev)
@@ -382,11 +438,15 @@ class BrepModel:
         for i in range(1, self._fmap.Extent() + 1):
             f = TopoDS.Face(oriented.get(i, self._fmap.FindKey(i)))
             fwd = TopoDS.Face(f.Oriented(TopAbs_FORWARD))
+            if BRep_Tool.Surface_s(fwd) is None:
+                raise MalformedShapeError(f"face {i - 1} has no surface")
             uvb = BRepTools.UVBounds_s(fwd)
             surf = surface_of(BRepAdaptor_Surface(fwd), uvb)
             boundary = []
             for e in _iter(fwd, TopAbs_EDGE):
                 e = TopoDS.Edge(e)
+                if BRep_Tool.CurveOnSurface_s(e, fwd, 0.0, 0.0) is None:
+                    raise MalformedShapeError(f"edge {self._emap.FindIndex(e) - 1} has no pcurve on face {i - 1}")
                 c2d = BRepAdaptor_Curve2d(e, fwd)
                 boundary.append(
                     BoundaryCurve(
@@ -395,6 +455,7 @@ class BrepModel:
                         t0=c2d.FirstParameter(),
                         t1=c2d.LastParameter(),
                         _c2d=c2d,
+                        _analytic=_analytic_2d(c2d),
                     )
                 )
             fv = FaceView(

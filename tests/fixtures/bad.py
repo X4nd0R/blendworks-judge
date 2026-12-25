@@ -5,6 +5,7 @@ from OCP.BRepBuilderAPI import BRepBuilderAPI_Copy
 from OCP.TopAbs import TopAbs_FACE, TopAbs_VERTEX
 from OCP.TopExp import TopExp_Explorer
 from OCP.TopoDS import TopoDS, TopoDS_Compound, TopoDS_Shell, TopoDS_Solid
+from OCP.TopLoc import TopLoc_Location
 from OCP.gp import gp_Pnt, gp_Trsf, gp_Vec
 
 from fixtures.builders import box, transformed
@@ -68,3 +69,41 @@ def two_boxes():
 def inside_out_box():
     """Valid topology, negative volume (V4-bad)."""
     return box().Reversed()
+
+
+def slid_face_surface(shape, pick, vec):
+    """Translate one face's surface by ``vec`` in place, keeping its pcurves
+    and every other face. With ``vec`` along a cylinder's axis the face
+    covers the same point set, but its boundary (its pcurves evaluated on
+    the moved surface) no longer meets its neighbours: an F3 defect that F1,
+    F2 and F5 can't see."""
+    s = BRepBuilderAPI_Copy(shape).Shape()  # deep copy: geometry too
+    for f in _faces(s):
+        if pick(f):
+            loc = TopLoc_Location()
+            BRep_Tool.Surface_s(f, loc).Translate(gp_Vec(*vec))  # same handle, so pcurves stay attached
+            return s
+    raise ValueError("no face picked")
+
+
+def dropped_pcurve_surface(shape, pick):
+    """Replace one face's surface with a new handle: OCCT keys pcurves by
+    surface, so the face's edges lose their pcurves. Reading this must raise
+    MalformedShapeError, not crash the process."""
+    from OCP.BRepAdaptor import BRepAdaptor_Surface
+    from OCP.Geom import Geom_CylindricalSurface
+
+    s = BRepBuilderAPI_Copy(shape).Shape()
+    for f in _faces(s):
+        if pick(f):
+            cyl = BRepAdaptor_Surface(f, False).Cylinder()
+            BRep_Builder().UpdateFace(f, Geom_CylindricalSurface(cyl), TopLoc_Location(), BRep_Tool.Tolerance_s(f))
+            return s
+    raise ValueError("no face picked")
+
+
+def is_cylindrical(face):
+    from OCP.BRepAdaptor import BRepAdaptor_Surface
+    from OCP.GeomAbs import GeomAbs_Cylinder
+
+    return BRepAdaptor_Surface(face).GetType() == GeomAbs_Cylinder

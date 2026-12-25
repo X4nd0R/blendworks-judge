@@ -114,3 +114,123 @@ def rotation(axis=(1.0, 2.0, 0.5), angle=0.7321, origin=(3.0, -2.0, 5.0)):
 
 def transformed(shape, trsf):
     return BRepBuilderAPI_Transform(shape, trsf, True).Shape()
+
+
+# ---- turned parts: closed circular edges, torus fillets --------------------
+
+TURNED = dict(Rp=15.0, tp=4.0, R=5.0, h=12.0)  # plate radius/thickness, boss radius/top
+
+
+def revolved_profile(points_or_segs):
+    """Revolve a closed (rho, z) profile in the xz-plane a full turn about z."""
+    from OCP.BRepPrimAPI import BRepPrimAPI_MakeRevol
+
+    wire = BRepBuilderAPI_MakeWire()
+    for seg in points_or_segs:
+        if seg[0] == "line":
+            _, a, b = seg
+            e = GC_MakeSegment(gp_Pnt(a[0], 0, a[1]), gp_Pnt(b[0], 0, b[1])).Value()
+        else:
+            _, a, m, b = seg
+            e = GC_MakeArcOfCircle(gp_Pnt(a[0], 0, a[1]), gp_Pnt(m[0], 0, m[1]), gp_Pnt(b[0], 0, b[1])).Value()
+        wire.Add(BRepBuilderAPI_MakeEdge(e).Edge())
+    face = BRepBuilderAPI_MakeFace(wire.Wire(), True).Face()
+    return BRepPrimAPI_MakeRevol(face, gp_Ax1(gp_Pnt(0, 0, 0), gp_Dir(0, 0, 1)), 2 * math.pi).Shape()
+
+
+def turned_part(concave_r=None, convex_r=None, Rp=TURNED["Rp"], tp=TURNED["tp"], R=TURNED["R"], h=TURNED["h"]):
+    """A round plate with a round boss on it, made by revolution.
+
+    ``concave_r`` rounds the boss-to-plate junction (a concave closed edge,
+    the fillet adds material); ``convex_r`` rounds the boss's top rim. Both
+    fillets are exact tangent arcs, so their faces are exact tori.
+    """
+    s = math.sqrt(0.5)
+    segs = [("line", (0.0, 0.0), (Rp, 0.0)), ("line", (Rp, 0.0), (Rp, tp))]
+    if concave_r:
+        r = concave_r
+        c = (R + r, tp + r)
+        segs += [("line", (Rp, tp), (R + r, tp)), ("arc", (R + r, tp), (c[0] - r * s, c[1] - r * s), (R, tp + r))]
+        cur = (R, tp + r)
+    else:
+        segs += [("line", (Rp, tp), (R, tp))]
+        cur = (R, tp)
+    if convex_r:
+        r = convex_r
+        c = (R - r, h - r)
+        segs += [("line", cur, (R, h - r)), ("arc", (R, h - r), (c[0] + r * s, c[1] + r * s), (R - r, h))]
+        cur = (R - r, h)
+    else:
+        segs += [("line", cur, (R, h))]
+        cur = (R, h)
+    segs += [("line", cur, (0.0, h)), ("line", (0.0, h), (0.0, 0.0))]
+    return revolved_profile(segs)
+
+
+def turned_locator(which):
+    """Locators for the turned part's two circular edges."""
+    if which == "junction":
+        return {"midpoint": [TURNED["R"], 0.0, TURNED["tp"]], "tangent": [0.0, 1.0, 0.0]}
+    return {"midpoint": [TURNED["R"], 0.0, TURNED["h"]], "tangent": [0.0, 1.0, 0.0]}
+
+
+def transform_locator(loc, trsf):
+    p = gp_Pnt(*loc["midpoint"]).Transformed(trsf)
+    d = gp_Dir(*loc["tangent"]).Transformed(trsf)
+    return {"midpoint": [p.X(), p.Y(), p.Z()], "tangent": [d.X(), d.Y(), d.Z()]}
+
+
+def rounded_corner_box(r, L=BOX[0], W=BOX[1], H=BOX[2]):
+    """Box with the three edges at the (L, 0, H) corner rounded to radius r
+    and a spherical corner patch, by construction: the inset solid
+    S' = {x <= L-r, y >= r, z <= H-r} grown by a ball of radius r (three
+    slabs, three edge cylinders and the corner ball: exactly the points
+    within r of S'), cut back to the box. Every surface is exact."""
+    from OCP.BRepAlgoAPI import BRepAlgoAPI_Common
+    from OCP.BRepPrimAPI import BRepPrimAPI_MakeSphere
+
+    cx, cy, cz = L - r, r, H - r  # corner ball centre
+    e = 1.0  # overshoot so nothing ends flush with a box face
+    parts = [
+        BRepPrimAPI_MakeBox(gp_Pnt(-e, cy, -e), gp_Pnt(L + e, W + e, cz)).Shape(),  # S' grown in +x
+        BRepPrimAPI_MakeBox(gp_Pnt(-e, -e, -e), gp_Pnt(cx, W + e, cz)).Shape(),  # grown in -y
+        BRepPrimAPI_MakeBox(gp_Pnt(-e, cy, -e), gp_Pnt(cx, W + e, H + e)).Shape(),  # grown in +z
+        BRepPrimAPI_MakeCylinder(gp_Ax2(gp_Pnt(-e, cy, cz), gp_Dir(1, 0, 0)), r, cx + e).Shape(),  # along x (top-front)
+        BRepPrimAPI_MakeCylinder(gp_Ax2(gp_Pnt(cx, cy, cz), gp_Dir(0, 1, 0)), r, W + e - cy).Shape(),  # along y (top-right)
+        BRepPrimAPI_MakeCylinder(gp_Ax2(gp_Pnt(cx, cy, -e), gp_Dir(0, 0, 1)), r, cz + e).Shape(),  # along z (front-right)
+        BRepPrimAPI_MakeSphere(gp_Pnt(cx, cy, cz), r).Shape(),
+    ]
+    tool = parts[0]
+    for p in parts[1:]:
+        tool = BRepAlgoAPI_Fuse(tool, p).Shape()
+    return BRepAlgoAPI_Common(box(L, W, H), tool).Shape()
+
+
+def corner_locators(L=BOX[0], W=BOX[1], H=BOX[2]):
+    """The three edges meeting at (L, 0, H)."""
+    return [
+        {"midpoint": [L / 2, 0.0, H], "tangent": [1.0, 0.0, 0.0]},
+        {"midpoint": [L, W / 2, H], "tangent": [0.0, 1.0, 0.0]},
+        {"midpoint": [L, 0.0, H / 2], "tangent": [0.0, 0.0, 1.0]},
+    ]
+
+
+def tilted_arc_box(r, theta, L=BOX[0], W=BOX[1], H=BOX[2]):
+    """Front-top edge rounded by an arc tangent to the top face but meeting
+    the front face at angle ``theta`` (circle of radius r / cos(theta)
+    centred straight below the top contact point)."""
+    rho = r / math.cos(theta)
+    c = (r, H - rho)
+    a_mid = (math.pi / 2 + math.pi - theta) / 2
+    mid = (c[0] + rho * math.cos(a_mid), c[1] + rho * math.sin(a_mid))
+    end = (0.0, H - rho + rho * math.sin(theta))
+    return filleted_box(r, L, W, H, corner=[("arc", (r, H), mid, end)])
+
+
+def arc_radius_box(r_actual, L=BOX[0], W=BOX[1], H=BOX[2]):
+    """Exact tangent quarter arc of radius ``r_actual`` (for cases asking
+    for a different radius)."""
+    R = r_actual
+    c = (R, H - R)
+    m = (c[0] - R / math.sqrt(2), c[1] + R / math.sqrt(2))
+    return filleted_box(R, L, W, H, corner=[("arc", (R, H), m, (0.0, H - R))])

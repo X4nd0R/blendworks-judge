@@ -30,3 +30,18 @@ def context(result_shape, case=None, base_shape=None):
         result=BrepModel(result_shape),
         tol=load_tolerances(),
     )
+
+
+def fillet_case(r, locs, case_class="single_edge", outcome="success", n_ops=1):
+    return Case.parse(
+        {
+            "id": "fc-test",
+            "class": case_class,
+            "family": "test",
+            "params": {},
+            "ops": [{"op": "fillet", "radius": r, "edges": list(locs)} for _ in range(n_ops)],
+            "expect": {"outcome": outcome, "analytic": None},
+            "provenance": "hand",
+            "corpus_version": "0.0.0",
+        }
+    )
