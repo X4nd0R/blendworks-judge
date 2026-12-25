@@ -88,15 +88,19 @@ Every check returns `pass | fail | error` plus measured values. A case passes on
 | V2 | Closed shell: every edge shared by exactly 2 faces |
 | V3 | Euler characteristic matches the expected genus (V − E + F = 2 − 2g per shell) |
 | V4 | Positive volume, single solid (unless the case says otherwise) |
+| V5 | **Vertex coincidence:** every edge's endpoints meet their vertices within a fixed tolerance from `tolerances.toml`. Tolerances declared in the result are reported, never trusted |
 
 ### B. Fillet geometry (sample ≥ 2,000 points per fillet face)
 | ID | Check |
 |---|---|
-| F1 | **Rolling ball:** for each sample point *p* on a constant-radius fillet face, step inward along the surface normal by *r* to get ball center *c*. Then *c* must be exactly *r* from **both** support faces of the original solid (within `radius_tol`). This checks the defining property of a fillet without trusting the kernel's own spine |
-| F2 | **Tangency (G1):** along each seam, the fillet normal matches the neighbor face normal within `angle_tol` |
+| F1 | **Rolling ball (diagnostic, not scored):** for each sample point *p* on a constant-radius fillet face, step inward along the surface normal by *r* to get ball center *c*. Then *c* must be exactly *r* from **both** support faces of the original solid (within `radius_tol`). This checks the defining property of a fillet without trusting the kernel's own spine |
+| F2 | **Tangency (G1):** along each seam, the fillet normal matches the neighbor face normal within `angle_tol`. **Fillet-to-fillet seams** are scored too, but only at *full corners*: base vertices where every sharp edge is requested with the same radius and the same convexity. At other corners a crease can be correct, so those seams are reported, not scored. Full corners are decided from the case and base only, never from the result |
 | F3 | **No gaps/overlaps:** seam curves on both sides coincide within `seam_tol` |
 | F4 | **Fillet exists:** each requested edge is replaced. No sharp edge remains at a locator position |
 | F5 | **Nothing else changed:** faces far from filleted edges are geometrically unchanged versus the base |
+| F6 | **Constant-radius tangent blend (scored):** cross-sections are circular arcs of radius *r*, tangent to both support faces, within tolerance (1e-5 mm until calibrated). Rolling-ball and edge-normal sections are both accepted, but each blend face must fit one family throughout |
+
+**Scoring eligibility:** whether a case is scored or diagnostic is decided from the case and base only. Corners with mixed radii or mixed convexity stay diagnostic until O1 can verify them.
 
 ### C. Analytic (only for families with closed-form answers)
 | ID | Check |
@@ -154,6 +158,8 @@ volume_rel_tol = 1e-6
 
 Starting values. Phase 1 calibrates them **on stock OCCT single-edge cases**: tolerances must be tight enough that known-good results pass with margin and known-bad ones fail. After calibration, the file is protected by CODEOWNERS. Any change needs Xandor's approval and bumps the corpus major version.
 
+Calibration also gives V5 and F6 their own keys (until then V5 uses `seam_tol`). F6's value must sit above stock OCCT's approximation noise and well below the known-bad fixtures, so that tightening an OCCT accuracy setting alone doesn't move the score.
+
 ## 7. Sandbox (evaluating untrusted runners)
 
 Every runner binary is treated as hostile. Runs happen on the server (`06_SERVER_PIPELINE.md` §3) in two separate containers:
@@ -183,7 +189,7 @@ Hidden cases contribute **only** per-class totals and the regression count. No I
 ## 9. Phase 1 deliverables (definition of done)
 
 1. Case loader + geometric edge locator, unit-tested
-2. Checks V1–V4, F1–F5, A1, M1–M3, O1 implemented, each with known-good and known-bad fixtures
+2. Checks V1–V5, F1–F6, A1, M1–M3, O1 implemented, each with known-good and known-bad fixtures
 3. Generator for all Phase 1 families; ≥ 2,000 cases total
 4. Tolerances calibrated and locked
 5. Baseline run against the stock runner (from the Kernel Lab's `baseline` tag)
