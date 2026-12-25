@@ -255,3 +255,114 @@ def wedge_prism(alpha, r=None, L=BOX[0], W=BOX[1], H=BOX[2]):
         corner = [("line", (W, H), (d, H)), ("arc", (d, H), mid, p_front), ("line", p_front, (yb, 0.0))]
     segs = [("line", (yb, 0.0), (W, 0.0)), ("line", (W, 0.0), (W, H)), *corner]
     return profile_prism(segs, L)
+
+
+# ---- review fixtures (docs/oracle-review.md) --------------------------------
+
+
+def _profile_edge(seg, x):
+    """Like ``_edge`` but at a given x, and with a quadratic Bezier segment
+    ("bezier", a, control, b) for deliberately non-circular blends."""
+    kind = seg[0]
+    if kind == "line":
+        _, a, b = seg
+        return BRepBuilderAPI_MakeEdge(GC_MakeSegment(P(*a, x), P(*b, x)).Value()).Edge()
+    if kind == "arc":
+        _, a, m, b = seg
+        return BRepBuilderAPI_MakeEdge(GC_MakeArcOfCircle(P(*a, x), P(*m, x), P(*b, x)).Value()).Edge()
+    if kind == "bezier":
+        from OCP.collections import Array1_gp_Pnt
+        from OCP.Geom import Geom_BezierCurve
+
+        _, a, c, b = seg
+        poles = Array1_gp_Pnt(1, 3)
+        for i, q in enumerate((a, c, b)):
+            poles.SetValue(i + 1, P(*q, x))
+        return BRepBuilderAPI_MakeEdge(Geom_BezierCurve(poles)).Edge()
+    raise ValueError(kind)
+
+
+def profile_prism_between(segments, x0, x1):
+    """Extrude a closed (y, z) profile from x0 to x1."""
+    wire = BRepBuilderAPI_MakeWire()
+    for s in segments:
+        wire.Add(_profile_edge(s, x0))
+    face = BRepBuilderAPI_MakeFace(wire.Wire(), True).Face()
+    return BRepPrimAPI_MakePrism(face, gp_Vec(x1 - x0, 0, 0)).Shape()
+
+
+PARALLEL_MIXED = dict(L=40.0, W=30.0, H=5.0, r_top=2.9, r_bottom=2.0)
+
+
+def parallel_mixed_locators(L=PARALLEL_MIXED["L"], H=PARALLEL_MIXED["H"]):
+    """Front-top and front-bottom edges of the thin box: parallel, no shared
+    vertex."""
+    return (
+        {"midpoint": [L / 2, 0.0, H], "tangent": [1.0, 0.0, 0.0]},
+        {"midpoint": [L / 2, 0.0, 0.0], "tangent": [1.0, 0.0, 0.0]},
+    )
+
+
+def parallel_mixed_box(junk_until=None, L=PARALLEL_MIXED["L"], W=PARALLEL_MIXED["W"], H=PARALLEL_MIXED["H"],
+                       r_top=PARALLEL_MIXED["r_top"], r_bottom=PARALLEL_MIXED["r_bottom"]):
+    """Thin box with the front-top edge rounded at ``r_top`` and the
+    front-bottom edge at ``r_bottom``, both by exact tangent arcs.
+
+    With ``junk_until = x`` the top edge keeps its exact arc only for
+    x in [junk_until, L]. On [0, junk_until] it gets a parabola through the
+    same two contact lines, tangent to both faces there (a quadratic Bezier
+    with its middle pole on the sharp edge): smooth, plausible, and not a
+    constant-radius blend. Review finding H1.
+    """
+    s = math.sqrt(0.5)
+
+    def profile(top):
+        cb = (r_bottom, r_bottom)
+        ct = (r_top, H - r_top)
+        if top == "arc":
+            blend = ("arc", (r_top, H), (ct[0] - r_top * s, ct[1] + r_top * s), (0.0, H - r_top))
+        else:
+            blend = ("bezier", (r_top, H), (0.0, H), (0.0, H - r_top))
+        return [
+            ("line", (r_bottom, 0.0), (W, 0.0)),
+            ("line", (W, 0.0), (W, H)),
+            ("line", (W, H), (r_top, H)),
+            blend,
+            ("line", (0.0, H - r_top), (0.0, r_bottom)),
+            ("arc", (0.0, r_bottom), (cb[0] - r_bottom * s, cb[1] - r_bottom * s), (r_bottom, 0.0)),
+        ]
+
+    if junk_until is None:
+        return profile_prism_between(profile("arc"), 0.0, L)
+    return BRepAlgoAPI_Fuse(
+        profile_prism_between(profile("bezier"), 0.0, junk_until), profile_prism_between(profile("arc"), junk_until, L)
+    ).Shape()
+
+
+LBRACKET = dict(T=8.0, W=30.0, H=20.0, L=40.0)  # leg thickness, leg lengths (y, z), extrusion length (x)
+
+
+def l_bracket(concave_r=None, T=LBRACKET["T"], W=LBRACKET["W"], H=LBRACKET["H"], L=LBRACKET["L"]):
+    """An L-shaped bar extruded along x. Its inner edge (y = z = T) is
+    concave and ends on the two end faces. With ``concave_r`` that edge is
+    rounded by the exact tangent arc (centre (T + r, T + r)): the fillet adds
+    material and runs out through both end faces."""
+    s = math.sqrt(0.5)
+    segs = [("line", (0.0, 0.0), (W, 0.0)), ("line", (W, 0.0), (W, T))]
+    if concave_r:
+        r = concave_r
+        c = (T + r, T + r)
+        segs += [("line", (W, T), (T + r, T)), ("arc", (T + r, T), (c[0] - r * s, c[1] - r * s), (T, T + r)), ("line", (T, T + r), (T, H))]
+    else:
+        segs += [("line", (W, T), (T, T)), ("line", (T, T), (T, H))]
+    segs += [("line", (T, H), (0.0, H)), ("line", (0.0, H), (0.0, 0.0))]
+    return profile_prism(segs, L)
+
+
+def l_bracket_locators(T=LBRACKET["T"], W=LBRACKET["W"], L=LBRACKET["L"]):
+    """(the concave inner edge, the convex edge on the x = L end face that
+    meets it at the vertex (L, T, T))."""
+    return (
+        {"midpoint": [L / 2, T, T], "tangent": [1.0, 0.0, 0.0]},
+        {"midpoint": [L, (T + W) / 2, T], "tangent": [0.0, 1.0, 0.0]},
+    )
