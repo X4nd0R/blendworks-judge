@@ -57,6 +57,15 @@ def project_to_face_surface(face, P):
     return np.column_stack([u, v]), foot, d
 
 
+def project_to_support(face, P):
+    """Projection onto the surface a blend rolls on: the face's surface with
+    its natural continuation past the face, the same however it is stored
+    (``Surface.project_extended``). Returns uv (n,2), foot (n,3), dist (n,)."""
+    u, v, foot, d = face.surface.project_extended(P)
+    u, v = face.wrap_uv(u, v)
+    return np.column_stack([u, v]), foot, d
+
+
 def distance_to_face(P: np.ndarray, face, edges) -> np.ndarray:
     """Exact distance from points to a trimmed face."""
     P = np.asarray(P, dtype=float).reshape(-1, 3)

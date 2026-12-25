@@ -95,7 +95,7 @@ Trimmed distance = surface distance if the foot is inside, else distance to the 
 
 ### D-09 Free-form surfaces (proposed; risk)
 
-Plane, cylinder, cone, sphere and torus are projected in closed form. Anything else (B-spline, offset, revolution) uses Gauss–Newton from the nearest point of a 41×41 seed grid over the face's UV window (+5%). This can converge to a local minimum on wild surfaces. Phase 1 families produce mostly analytic faces, but OCCT corner blends are often B-splines. **Mitigation to consider in calibration:** compare the Newton result against a dense brute-force sample on every free-form face in the baseline run and flag disagreements.
+Plane, cylinder, cone, sphere and torus are projected in closed form. Anything else (B-spline, offset, revolution) uses Gauss–Newton from the nearest point of a 41×41 seed grid over the face's UV window (+5%). This can converge to a local minimum on wild surfaces. The supports of a requested edge are also projected onto past the face's window (D-34). Phase 1 families produce mostly analytic faces, but OCCT corner blends are often B-splines. **Mitigation to consider in calibration:** compare the Newton result against a dense brute-force sample on every free-form face in the baseline run and flag disagreements.
 
 ### D-10 Hidden cases (settled)
 
@@ -311,11 +311,31 @@ So stock OCCT builds the edge-normal family, to about 1e-5 mm where it approxima
 **F1 diagnostic.** `judge/score/roles.py` holds the table: `DIAGNOSTIC_CHECKS = {"F1"}`, everything else scored. `case_passes(results)` ignores diagnostic checks and raises if a scored check is missing. F1 stays in `SPEC_IDS`, so `all_checks()` still runs it and its verdict tells the reader which family a kernel builds. The table is code, not case data: a case or a runner can't change a check's role.
 
 **Open, for Xandor.**
-- *Past the end of a free-form edge.* A line or circle is extended as itself, so a fillet running out through a slanted face still has stations. A B-spline edge has no natural extension; samples beyond its ends are tested by the rolling-ball family only. Strict, possibly a false fail for an edge-normal blend there. No fixture yet.
+- *Past the end of a free-form edge.* Settled: D-34.
 - *Cost.* F6 needs about 40 projections per face and edge against F1's 2: 3.5 s for a face on a B-spline support, 10 ms on planes. The solver is capped at 25 iterations (legitimate cases need ≤ 5) so junk can't run it up.
 - *Spec.* `02_JUDGE_SPEC.md` §3B needs an F6 row and a note on F1's role.
 
 **Found on the way: an edge on a patch's natural boundary.** `analyse_edge` asks which side of the edge a support is on by stepping off the edge and using our trimming test. When the edge is the natural boundary of a B-spline patch, the step that leaves the surface projects back onto the boundary and tested as "inside", so the analysis raised and every F-check errored on a valid base. The probe now also has to land on the surface (within half the step). This fixes an error on valid input; it loosens nothing.
+
+### D-34 Past the end of an edge: continue the geometry, not the stored curve (2026-12-25; oracle review 2, N3)
+
+**Problem.** A blend can run past the end of its edge, for example where it leaves through an end face that leans out over the edge. F6's edge-normal sections need a station on the edge there. Lines and circles were extended as themselves and any other curve wasn't extended at all, so the same correct solid passed with its base edge stored as a line and failed with it stored as a B-spline.
+
+**Rule.** An edge is where its two supports meet, and that is what continues it. Between its ends a station is on the edge's curve. Past an end it is on the **intersection of the two untrimmed supports**: the point `E` with `sd1(E) = sd2(E) = 0` and `(p − E)·T = 0`, `T = n1 × n2`. That is the ball-centre equation at `r = 0`, so it uses the same solver (`blend_math.edge_stations`, `_continue_edge`). All curve types take this path, lines and circles too. For two planes it gives the same line and for a plane across a cylinder the same circle, so nothing changes for them (checked to 1e-11).
+
+We didn't use review 2's suggestion of going on along the end tangent. It's right for a line, but an arc stored as a B-spline would go on straight while the same arc stored as a circle goes round, so the verdict would still depend on storage.
+
+**Untrimmed supports.** The same dependence existed one level down. A plane or cylinder stored as a B-spline patch was only projected onto inside the face's own parameter window. A blend that runs past the edge touches its support beyond that window, and an exact torus blend on such a base failed F6 and F1 by 5.6e-4 mm. `Surface.project_extended` goes on past the window: first the underlying surface, then the continuation of its last polynomial piece, which for an exact conversion is the same plane or cylinder (signed distances agree to 1e-9 up to 15 % outside the patch, tested). It's limited to one window width, must end square to the surface, and otherwise keeps the ordinary foot. Only the supports of a requested edge are projected onto this way (F1, F6, the concave allowance in F5, and routing seams to corners in F2). Trimmed distances and result faces are as before.
+
+**What it accepts.** Samples past the end of a free-form edge used to fail automatically. Now they are measured, against the same circle and the same tolerances as any other sample. Known-bad: a radius off by 0.1 %, and a blend that is exact up to the edge's end and 1e-4 mm off beyond it. Both fail in both storages. A blend that runs on where it should have stopped at a vertex blend is F2's to catch (D-33); that is tested on a B-spline base too.
+
+**Fixtures** (`tests/test_edge_ends.py`), each as built and as B-splines: `oblique_end_wedge` (the review's; edge-normal blend, 0.6 mm past the end) and `oblique_end_turned_part` (an arc edge with a torus blend past both ends). F6 runs in the fast suite, all other checks under `-m corpus`.
+
+**Projection cost.** The free-form Newton loop stopped at an absolute parameter step of 1e-15, which rounding never reaches at parameters around 20, so every point ran all 40 iterations. A point now drops out once it stops moving. Feet agree with the old loop to 2e-13 mm on about 12,000 points; it needs 3 to 6 times fewer evaluations.
+
+**Effect on the frozen stock cases.** No verdict moves.
+
+**Seen on the way, not changed.** If the sawn-off part leaves nothing of a support but what the blend covers, the correct result has no contact seam on that support and F2 fails it ("lack a tangent seam"), in either storage. That is face consumption, open since review 1 (M4).
 
 ### D-23 Constants added in this PR (open, see D-06)
 

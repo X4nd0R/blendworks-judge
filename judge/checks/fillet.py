@@ -134,7 +134,7 @@ def _section_residuals(base, e, P, N):
     s, r = e.convexity, e.radius
     pos = np.full(len(P), np.inf)
     ang = np.full(len(P), np.inf)
-    E, T, ok = edge_stations(base.edges[e.base_edge], P)
+    E, T, ok = edge_stations(base.edges[e.base_edge], f1, f2, P)
     if not ok.any():
         return pos, ang, ok
     i = np.nonzero(ok)[0]

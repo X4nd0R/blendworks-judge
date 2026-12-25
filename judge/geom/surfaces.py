@@ -56,6 +56,11 @@ class Surface:
     def project(self, P):  # -> u, v, foot (n,3), dist (n,)
         raise NotImplementedError
 
+    def project_extended(self, P):
+        """Like ``project``, on the surface *and its continuation* past the
+        window it is stored with. Analytic surfaces have no window."""
+        return self.project(P)
+
     def point(self, u, v):
         return self.eval(u, v)[0]
 
@@ -237,18 +242,18 @@ class SampledSurf(Surface):
             v = np.clip(v, *self.v_range)
         return u, v
 
-    def project(self, P, iters: int = 40):
-        P = np.asarray(P, dtype=float).reshape(-1, 3)
-        U, V, S = self._seed_grid()
-        # nearest seed (chunked to bound memory)
-        idx = np.empty(len(P), dtype=int)
-        for a in range(0, len(P), 512):
-            d2 = ((P[a : a + 512, None, :] - S[None, :, :]) ** 2).sum(-1)
-            idx[a : a + 512] = d2.argmin(1)
-        u, v = U[idx].copy(), V[idx].copy()
+    def _newton(self, P, u, v, move, iters: int = 40):
+        """Gauss-Newton on |S(u,v) - p|^2 from (u, v), one point at a time in
+        effect: ``move(u, v, du, dv)`` returns the next parameters, and a
+        point drops out once a step no longer moves it by more than rounding.
+        From there on it would only repeat itself."""
+        u, v = u.copy(), v.copy()
+        tiny_u, tiny_v = (4 * np.finfo(float).eps * max(abs(a), abs(b)) for a, b in (self.u_range, self.v_range))
+        todo = np.arange(len(P))
         for _ in range(iters):
-            X, Su, Sv = self.eval(u, v)
-            r = X - P
+            uu, vv = u[todo], v[todo]
+            X, Su, Sv = self.eval(uu, vv)
+            r = X - P[todo]
             a11 = (Su * Su).sum(1)
             a12 = (Su * Sv).sum(1)
             a22 = (Sv * Sv).sum(1)
@@ -258,11 +263,60 @@ class SampledSurf(Surface):
             ok = np.abs(det) > 1e-300
             du = np.where(ok, (b1 * a22 - b2 * a12) / np.where(ok, det, 1), 0.0)
             dv = np.where(ok, (a11 * b2 - a12 * b1) / np.where(ok, det, 1), 0.0)
-            u, v = self._clamp(u + du, v + dv)
-            if np.max(np.abs(du)) + np.max(np.abs(dv)) < 1e-15:
+            u[todo], v[todo] = move(uu, vv, du, dv)
+            todo = todo[(np.abs(u[todo] - uu) > tiny_u) | (np.abs(v[todo] - vv) > tiny_v)]
+            if len(todo) == 0:
                 break
+        return u, v
+
+    def project(self, P):
+        P = np.asarray(P, dtype=float).reshape(-1, 3)
+        U, V, S = self._seed_grid()
+        # nearest seed (chunked to bound memory)
+        idx = np.empty(len(P), dtype=int)
+        for a in range(0, len(P), 512):
+            d2 = ((P[a : a + 512, None, :] - S[None, :, :]) ** 2).sum(-1)
+            idx[a : a + 512] = d2.argmin(1)
+        u, v = self._newton(P, U[idx], V[idx], lambda u, v, du, dv: self._clamp(u + du, v + dv))
         foot = self.eval(u, v)[0]
         return u, v, foot, np.linalg.norm(P - foot, axis=1)
+
+    def project_extended(self, P):
+        """Projection that may leave the parameter window.
+
+        A plane or cylinder stored as a B-spline patch ends at the patch's
+        edge; stored as itself it doesn't. Past its window ``eval_fn`` gives
+        the underlying surface, and past *that* the continuation of its last
+        polynomial piece, which for an exact conversion is the same plane or
+        cylinder. So: project as usual, and where the foot is held at the
+        window's edge, go on with Newton without the window, up to one window
+        width out. A search that doesn't end square to the surface keeps the
+        ordinary foot.
+        """
+        P = np.asarray(P, dtype=float).reshape(-1, 3)
+        u, v, foot, d = self.project(P)
+        (u0, u1), (v0, v1) = self.u_range, self.v_range
+        held = np.zeros(len(P), bool)
+        if self.u_period is None:
+            held |= (u <= u0) | (u >= u1)
+        if self.v_period is None:
+            held |= (v <= v0) | (v >= v1)
+        i = np.nonzero(held)[0]
+        if len(i) == 0:
+            return u, v, foot, d
+        w, h = u1 - u0, v1 - v0
+        U, V = self._newton(
+            P[i], u[i], v[i], lambda u, v, du, dv: (u + np.clip(du, -w / 4, w / 4), v + np.clip(dv, -h / 4, h / 4))
+        )
+        X, Su, Sv = self.eval(U, V)
+        r = P[i] - X
+        dist = np.linalg.norm(r, axis=1)
+        slope = [np.abs((D * r).sum(1)) / np.maximum(np.linalg.norm(D, axis=1), 1e-300) for D in (Su, Sv)]
+        good = (np.maximum(*slope) <= 1e-10 * (1.0 + dist)) & (dist <= d[i])
+        good &= (U >= u0 - w) & (U <= u1 + w) & (V >= v0 - h) & (V <= v1 + h)
+        j = i[good]
+        u[j], v[j], foot[j], d[j] = U[good], V[good], X[good], dist[good]
+        return u, v, foot, d
 
 
 def unit_normals(Su, Sv):
