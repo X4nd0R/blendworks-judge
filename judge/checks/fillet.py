@@ -14,6 +14,7 @@ import numpy as np
 from judge.cases.locator import TANGENT_ANGLE_TOL, candidates
 from judge.checks.base import FAIL, NA, PASS, CheckResult, Context, check
 from judge.checks.fillet_analysis import (
+    CLASSIFY_COS,
     angle_between,
     classify,
     fillet_groups,
@@ -22,6 +23,7 @@ from judge.checks.fillet_analysis import (
     signed_distance_to_surface,
 )
 from judge.checks.blend_math import edge_stations, in_blend_gap, section_circle
+from judge.checks.corners import base_corners, corner_of_samples
 from judge.geom.distance import distance_to_edge, distance_to_model
 
 F1_SAMPLES = 2000  # spec §3B: >= 2,000 points per fillet face
@@ -303,8 +305,32 @@ def _interior_params(edge, n, ends=False):
 # ---- F2 tangency -----------------------------------------------------------
 
 
+def _blends_at(base, edges, near, P, N, dist_tol):
+    """``out[k, j]``: sample j (point and outward normal) lies on a blend of
+    requested edge k, by either family of F6. Coarse on purpose, like face
+    classification: it only routes a seam to its corner. How good the blend
+    is, is F6's question."""
+    out = np.zeros((len(edges), len(P)), bool)
+    for k in near:
+        ball, _ = _ball_residuals(base, edges, [k], P, N)
+        out[k] = ball <= dist_tol
+        rest = np.nonzero(~out[k])[0]
+        if len(rest):
+            pos, ang, _ = _section_residuals(base, edges[k], P[rest], N[rest])
+            out[k, rest] = (pos <= dist_tol) & (ang <= np.arccos(CLASSIFY_COS))
+    return out
+
+
 @check("F2")
 def f2_tangency(ctx: Context) -> CheckResult:
+    """G1 along contact seams (blend against support) and, at full corners,
+    along the seams between blends.
+
+    A seam between two blend faces is scored where it belongs to a full
+    corner of the base (judge/checks/corners.py, docs/judge-design.md D-33).
+    Which corners are full comes from the case and the base alone. At any
+    other corner a crease can be correct: reported, not scored.
+    """
     if (r := _na("F2", ctx)) is not None:
         return r
     an = classify(ctx)
@@ -313,7 +339,8 @@ def f2_tangency(ctx: Context) -> CheckResult:
     tol = ctx.tol.angle_tol
     need = {(k, s) for k, e in enumerate(edges) for s in e.supports}
     have = set()
-    checked, failed, fillet_fillet = [], [], []
+    corners = base_corners(ctx.base, edges, tol)
+    checked, failed, fillet_fillet, creased = [], [], [], []
     for ei, fs in res.edge_uses.items():
         fset = sorted({f for f, _ in fs})
         if len(fset) != 2 or res.edges[ei].degenerated:
@@ -323,11 +350,20 @@ def f2_tangency(ctx: Context) -> CheckResult:
             continue
         ts = _interior_params(res.edges[ei], SEAM_SAMPLES)
         P = res.edges[ei].points(ts)
-        ang = angle_between(normals_at(res.faces[a.face], P), normals_at(res.faces[b.face], P))
+        na, nb = normals_at(res.faces[a.face], P), normals_at(res.faces[b.face], P)
+        ang = angle_between(na, nb)
         item = {"edge": ei, "faces": fset, "max_angle": float(ang.max())}
         if a.kind == b.kind == "new":
-            # docs/judge-design.md D-19: reported, not scored, in Phase 1.
+            on_a, on_b = (_blends_at(ctx.base, edges, f.near_edges, P, n, an.classify_dist) for f, n in ((a, na), (b, nb)))
+            where = corner_of_samples(corners, len(edges), P, on_a, on_b)
+            at_full = np.array([v >= 0 and corners[v].full for v in where])
+            item["corners"] = sorted({int(v) for v in where if v >= 0})
+            item["scored"] = bool(at_full.any())
             fillet_fillet.append(item)
+            if item["scored"]:
+                item["max_scored_angle"] = float(ang[at_full].max())
+                if not item["max_scored_angle"] <= tol:
+                    creased.append(item)
             continue
         new, kept = (a, b) if a.kind == "new" else (b, a)
         contacts = {
@@ -347,13 +383,21 @@ def f2_tangency(ctx: Context) -> CheckResult:
         "tol": tol,
         "contact_seams": _cap(checked),
         "failed": _cap(failed),
+        "corners": _cap([{"vertex": c.vertex, "full": c.full, "reason": c.reason} for c in corners.values()]),
+        "max_full_corner_angle": max([s["max_scored_angle"] for s in fillet_fillet if s["scored"]], default=0.0),
+        "creased_at_full_corner": _cap(creased),
         "fillet_fillet_seams": _cap(fillet_fillet),
         "uncovered": [{"edge": edges[k].locator_index, "support": s} for k, s in missing],
     }
+    msg = []
     if failed:
-        return CheckResult("F2", FAIL, measured, f"{len(failed)} contact seam(s) not tangent within angle_tol")
+        msg.append(f"{len(failed)} contact seam(s) not tangent within angle_tol")
+    if creased:
+        msg.append(f"{len(creased)} seam(s) between blends not tangent within angle_tol at a full corner")
     if missing:
-        return CheckResult("F2", FAIL, measured, "requested edge(s) lack a tangent seam on a support face")
+        msg.append("requested edge(s) lack a tangent seam on a support face")
+    if msg:
+        return CheckResult("F2", FAIL, measured, "; ".join(msg))
     return CheckResult("F2", PASS, measured)
 
 

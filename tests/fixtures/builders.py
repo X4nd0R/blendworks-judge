@@ -644,3 +644,128 @@ def square_pyramid_apex_locators(base=PYRAMID["base"], height=PYRAMID["height"])
         n = math.sqrt(sum(c * c for c in d))
         out.append({"midpoint": [(cx + base / 2) / 2, height / 2, (cz + base / 2) / 2], "tangent": [c / n for c in d]})
     return out
+
+
+# ---- vertex blends: exact corners, and corners with the vertex blend missing ---------
+#
+# The *mitred* shapes below are wrong on purpose (docs/oracle-review-2.md N1).
+# They live in the Judge's own tests only: never copy the construction into
+# corpus/visible, the Atlas, or anything else a kernel session can read.
+
+
+def _planar_edge_ball_line(n1, n2, r):
+    """For a convex edge between planes with outward unit normals n1, n2:
+    (offset x from any edge point to the ball-centre line, unit tangent T).
+    x solves n1.x = n2.x = -r, T.x = 0."""
+    import numpy as np
+
+    n1, n2 = np.asarray(n1, float), np.asarray(n2, float)
+    T = np.cross(n1, n2)
+    T /= np.linalg.norm(T)
+    return np.linalg.solve(np.array([n1, n2, T]), [-r, -r, 0.0]), T
+
+
+def _half_space(point, outward, size=200.0):
+    """A big box filling the half-space on the inner side of a plane."""
+    ax = gp_Ax2(gp_Pnt(*map(float, point)), gp_Dir(*[-float(c) for c in outward]))
+    t = gp_Trsf()
+    t.SetTransformation(gp_Ax3(ax), gp_Ax3())
+    return transformed(BRepPrimAPI_MakeBox(gp_Pnt(-size, -size, 0.0), gp_Pnt(size, size, 2 * size)).Shape(), t)
+
+
+def rounded_wedge(p, n1, n2, r, size=200.0):
+    """The wedge between two planes meeting along a line through ``p``, with
+    that line rounded by the exact tangent cylinder, all of it running on to
+    infinity (``size``) both ways along the edge: everything on the inner
+    side of the plane through the centre line and one contact line, or of the
+    other, or within r of the centre line."""
+    import numpy as np
+
+    p = np.asarray(p, float)
+    x, T = _planar_edge_ball_line(n1, n2, r)
+    c = p + x
+    out = BRepPrimAPI_MakeCylinder(gp_Ax2(gp_Pnt(*(c - size * T)), gp_Dir(*T)), r, 2 * size).Shape()
+    for n in (n1, n2):
+        u = p - (c + r * np.asarray(n, float))  # from the contact line towards the sharp edge
+        out = BRepAlgoAPI_Fuse(out, _half_space(c, u / np.linalg.norm(u), size)).Shape()
+    return out
+
+
+def mitred(base, edges, r):
+    """KNOWN BAD. ``base`` with every edge of ``edges`` = [(point, n1, n2)]
+    rounded on its own and its cylinder simply run on past the edge's end
+    until the cylinders cut each other: no vertex blend."""
+    from OCP.BRepAlgoAPI import BRepAlgoAPI_Common
+
+    out = base
+    for p, n1, n2 in edges:
+        out = BRepAlgoAPI_Common(out, rounded_wedge(p, n1, n2, r)).Shape()
+    return out
+
+
+_BOX_CORNER_EDGES = (  # same order as corner_locators(): along x, y, z
+    ((0, 0, 1), (0, -1, 0)),
+    ((0, 0, 1), (1, 0, 0)),
+    ((0, -1, 0), (1, 0, 0)),
+)
+
+
+def mitred_corner_box(r, which=(0, 1, 2), L=BOX[0], W=BOX[1], H=BOX[2]):
+    """The box with the edges ``which`` of the (L, 0, H) corner rounded and
+    run on into each other.
+
+    All three: KNOWN BAD, the corner needs a sphere patch and has creases.
+    Two of three: KNOWN GOOD. The third edge stays sharp, so the two blends
+    end on each other in a crease that runs into that edge's end."""
+    p = (L, 0.0, H)
+    return mitred(box(L, W, H), [(p, *_BOX_CORNER_EDGES[i]) for i in which], r)
+
+
+def _pyramid_faces(base, height):
+    """Outward unit normals of the pyramid's four sides, in order around the
+    apex; side i and side i + 1 meet in one of the apex edges."""
+    k = math.hypot(height, base / 2)
+    a, b = height / k, base / 2 / k
+    return [(-a, b, 0.0), (0.0, b, -a), (a, b, 0.0), (0.0, b, a)]
+
+
+def _pyramid_edges(base, height):
+    apex = (base / 2, height, base / 2)
+    n = _pyramid_faces(base, height)
+    return [(apex, n[i], n[(i + 1) % 4]) for i in range(4)]
+
+
+def mitred_pyramid_apex(r, base=PYRAMID["base"], height=PYRAMID["height"]):
+    """KNOWN BAD: the square pyramid's four apex edges, no vertex blend."""
+    return mitred(square_pyramid(base, height), _pyramid_edges(base, height), r)
+
+
+def rounded_pyramid_apex(r, base=PYRAMID["base"], height=PYRAMID["height"]):
+    """KNOWN GOOD: the four apex edges rounded with a sphere cap, exact.
+
+    The ball touching all four sides has its centre r / sin(half apex angle)
+    below the apex. Its cap covers exactly the directions spanned by the four
+    face normals, so take the run-on cylinders and, inside that four-sided
+    cone of directions at the centre, cut away everything outside the ball."""
+    import numpy as np
+    from OCP.BRepBuilderAPI import BRepBuilderAPI_MakePolygon, BRepBuilderAPI_MakeSolid, BRepBuilderAPI_Sewing
+    from OCP.BRepLib import BRepLib
+    from OCP.BRepPrimAPI import BRepPrimAPI_MakeSphere
+    from OCP.TopoDS import TopoDS
+
+    n = [np.array(v) for v in _pyramid_faces(base, height)]
+    c = np.array([base / 2, height - r / n[0][1], base / 2])
+    tips = [c + 3 * r * v for v in n]
+    sew = BRepBuilderAPI_Sewing(1e-7)
+    for poly in [(c, tips[i], tips[(i + 1) % 4]) for i in range(4)] + [tuple(tips)]:
+        w = BRepBuilderAPI_MakePolygon()
+        for q in poly:
+            w.Add(gp_Pnt(*q))
+        w.Close()
+        sew.Add(BRepBuilderAPI_MakeFace(w.Wire(), True).Face())
+    sew.Perform()
+    cone = BRepBuilderAPI_MakeSolid(TopoDS.Shell(sew.SewedShape())).Solid()
+    BRepLib.OrientClosedSolid_s(cone)
+    # The sphere's seam and poles are turned away from the cap.
+    ball = BRepPrimAPI_MakeSphere(gp_Ax2(gp_Pnt(*c), gp_Dir(1, 0, 0), gp_Dir(0, -1, 0)), r).Shape()
+    return BRepAlgoAPI_Cut(mitred_pyramid_apex(r, base, height), BRepAlgoAPI_Cut(cone, ball).Shape()).Shape()

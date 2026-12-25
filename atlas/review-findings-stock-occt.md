@@ -3,7 +3,7 @@
 **Status:** pre-Atlas. Failure Atlas v1 (J3) is built from a baseline run over the generated corpus. This file records what turned up by hand during the oracle review (`docs/oracle-review.md`) and the fixes that followed, so nothing is lost before the generator exists.
 
 **Stock kernel:** cadquery-ocp 8.0.1.1.0, `BRepFilletAPI_MakeFillet`, in-process.
-**Judge:** the commit this file is in. Checks V1–V5, F1–F6, A1, M1–M3; F1 is diagnostic, and F6 requires each blend face to fit one family throughout (`docs/judge-design.md` D-32).
+**Judge:** the commit this file is in. Checks V1–V5, F1–F6, A1, M1–M3; F1 is diagnostic, F6 requires each blend face to fit one family throughout (`docs/judge-design.md` D-32), and F2 scores the seams between blends at full corners, where every sharp edge of a base vertex is requested with one radius and convexity (D-33).
 **Tolerances:** `judge/tolerances.toml` as locked (1e-5 mm, 1e-4 rad). Nothing here was tuned to make a result pass or fail.
 **Numbers:** `atlas/review-stock-occt.json`, written by `python tools/freeze_review_cases.py --measure`. `pytest -m corpus tests/test_corpus_review_cases.py` re-runs stock OCCT and compares every status.
 
@@ -15,7 +15,7 @@ M1–M3 numbers differ from the review's table because a variant's rotation and 
 
 | Case | Class | Eligibility | Stock OCCT | Scored checks that fail | F1 (diagnostic) |
 |---|---|---|---|---|---|
-| `rv-pyramid-apex-r1p5` | vertex_blend | scored | returns a solid | **F6**, **F3** 1.7e-4, **M1** 7.1e-5, **M2** 3.3e-4, **M3** 1.2e-4 | fail, 3.2e-2 |
+| `rv-pyramid-apex-r1p5` | vertex_blend | scored | returns a solid | **F6**, **F2** 2.9e-3 rad, **F3** 1.7e-4, **M1** 7.1e-5, **M2** 3.3e-4, **M3** 1.2e-4 | fail, 3.2e-2 |
 | `rv-twisted-wedge-r2` | single_edge | scored | returns an **invalid** solid | **V1**, **V2**, **V4** (negative volume), and F2, F6, M2 as a consequence | fail |
 | `rv-thin-box-touching-fillets-r4` | face_consumption | scored | **refuses** (`IsDone()` false) | (no result) | |
 | `rv-lbracket-oblique-end-r2` | single_edge | scored | returns a solid | **F3** 4.8e-5 | pass, 0 |
@@ -29,7 +29,7 @@ V5 (edge ends on vertices) passes everywhere a solid comes back, worst 6e-13, wh
 
 ### A. Wrong or missing results (kernel work)
 
-**`rv-pyramid-apex-r1p5`: four edges meeting at an apex.** Square pyramid, base 20, height 15, all four apex edges at r = 1.5. Same radius and convexity on every edge, so the case is scored. The four edge fillets are exact cylinders and pass. The apex patch is a B-spline that fits neither blend family: 3.2e-2 mm by the rolling-ball measure. A ball of radius 1.5 touching all four faces exists by symmetry, so a clean answer (four cylinders and a sphere cap) exists; no exact fixture for it has been built yet. The result also moves when nothing meaningful changes: 7.1e-5 mm under rotation, 3.3e-4 under scaling, 1.2e-4 when the edges are listed in another order (sampled values, so lower bounds). And its seams gap by 1.7e-4, in a file that declares vertex tolerances up to 1.7e-3. This is the default Phase 3 class (vertex blends with 3+ edges) failing on its simplest 4-edge member.
+**`rv-pyramid-apex-r1p5`: four edges meeting at an apex.** Square pyramid, base 20, height 15, all four apex edges at r = 1.5. Same radius and convexity on every edge, so the case is scored. The four edge fillets are exact cylinders and pass. The apex patch is a B-spline that fits neither blend family: 3.2e-2 mm by the rolling-ball measure. It isn't tangent to the four cylinders either: the seams kink by up to 2.9e-3 rad (tolerance 1e-4), over tolerance on half their length (F2; every sharp edge at the apex is requested alike, so the blends must be smooth there). A ball of radius 1.5 touching all four faces exists by symmetry, so a clean answer exists: four cylinders and a sphere cap. Built exactly, it passes every check. The result also moves when nothing meaningful changes: 7.1e-5 mm under rotation, 3.3e-4 under scaling, 1.2e-4 when the edges are listed in another order (sampled values, so lower bounds). And its seams gap by 1.7e-4, in a file that declares vertex tolerances up to 1.7e-3. This is the default Phase 3 class (vertex blends with 3+ edges) failing on its simplest 4-edge member.
 
 **`rv-twisted-wedge-r2`: a valid base, an invalid result.** The base is the review's twisted wedge: a straight edge between a plane and a twisted ruled face, wedge angle 62° to 113° (`tests/fixtures/builders.py::twisted_wedge`). It passes V1–V5. Stock OCCT's blend *surface* is right: within 4.2e-6 mm of the exact edge-normal blend. But the solid it is delivered in fails OCCT's own `BRepCheck_Analyzer` (V1), has 4 edges not shared properly (V2) and integrates to a negative volume (V4). Same outcome at r = 0.5, 1 and 3, after `ShapeFix_Shape` on the base, and with the base converted to NURBS. Caveat: the base is sewn from hand-written Bézier patches, which is unusual input; it is nevertheless valid by every check we have, OCCT's included.
 
