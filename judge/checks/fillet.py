@@ -344,13 +344,13 @@ def f2_tangency(ctx: Context) -> CheckResult:
     for ei, fs in res.edge_uses.items():
         fset = sorted({f for f, _ in fs})
         if len(fset) != 2 or res.edges[ei].degenerated:
-            continue  # V2's business; seams inside one face are smooth by construction
+            continue  # V2's business; a crease *inside* one face is D-33's open point
         a, b = (an.face_class(i) for i in fset)
         if a.kind == b.kind == "kept":
             continue
         ts = _interior_params(res.edges[ei], SEAM_SAMPLES)
         P = res.edges[ei].points(ts)
-        na, nb = normals_at(res.faces[a.face], P), normals_at(res.faces[b.face], P)
+        na, nb = (normals_at(res.faces[f.face], P, an.classify_dist) for f in (a, b))
         ang = angle_between(na, nb)
         item = {"edge": ei, "faces": fset, "max_angle": float(ang.max())}
         if a.kind == b.kind == "new":

@@ -95,7 +95,7 @@ Trimmed distance = surface distance if the foot is inside, else distance to the 
 
 ### D-09 Free-form surfaces (proposed; risk)
 
-Plane, cylinder, cone, sphere and torus are projected in closed form. Anything else (B-spline, offset, revolution) uses Gauss–Newton from the nearest point of a 41×41 seed grid over the face's UV window (+5%). This can converge to a local minimum on wild surfaces. The supports of a requested edge are also projected onto past the face's window (D-34). Phase 1 families produce mostly analytic faces, but OCCT corner blends are often B-splines. **Mitigation to consider in calibration:** compare the Newton result against a dense brute-force sample on every free-form face in the baseline run and flag disagreements.
+Plane, cylinder, cone, sphere and torus are projected in closed form. Anything else (B-spline, offset, revolution) uses Gauss–Newton from the nearest point of a 41×41 seed grid over the face's UV window (+5%). This can converge to a local minimum on wild surfaces. The supports of a requested edge are also projected onto past the face's window (D-34). A closed surface that isn't flagged periodic is searched from both ends of its window (D-35). Phase 1 families produce mostly analytic faces, but OCCT corner blends are often B-splines. **Mitigation to consider in calibration:** compare the Newton result against a dense brute-force sample on every free-form face in the baseline run and flag disagreements.
 
 ### D-10 Hidden cases (settled)
 
@@ -228,7 +228,7 @@ The known-bad construction stays in `tests/` and in this file. `corpus/visible`,
 
 **Effect on the frozen stock cases.** One verdict moves: F2 on `rv-pyramid-apex-r1p5`, `pass` → `fail`. Stock's free-form apex patch meets the four cylinders at up to 2.9e-3 rad (29 × `angle_tol`), over tolerance on half the samples. The same angle comes out of the faces' pcurves with no projection involved, so it's in the surface. The case already failed F6 and F3.
 
-**Open: a crease inside one face.** F2 looks at edges of the result. A B-spline surface can have a crease along an interior knot line (C0), and then there's no edge to look at. I stitched two edge blends and their crease into one such face; F1 and F6 pass it. F2 failed it, but only because our projection got stuck at the knot. Hiding *every* crease of a full corner that way takes several stitched faces, and I haven't built one. To close it: read the surface's C0 knot lines and score them like seams.
+**Open: a crease inside one face.** F2 looks at edges of the result. A B-spline surface can have a crease along an interior knot line (C0), and then there's no edge to look at. I stitched two edge blends and their crease into one such face; F1 and F6 pass it. F2 doesn't pass it, but only because our projection gets stuck at the knot, which it now reports as `error` (D-35). Hiding *every* crease of a full corner that way takes several stitched faces, and I haven't built one. To close it: read the surface's C0 knot lines and score them like seams.
 
 ### D-20 F3: all edges, at a shared parameter (proposed; stricter than "seams")
 
@@ -336,6 +336,24 @@ We didn't use review 2's suggestion of going on along the end tangent. It's righ
 **Effect on the frozen stock cases.** No verdict moves.
 
 **Seen on the way, not changed.** If the sawn-off part leaves nothing of a support but what the blend covers, the correct result has no contact seam on that support and F2 fails it ("lack a tangent seam"), in either storage. That is face consumption, open since review 1 (M4).
+
+### D-35 Closed free-form surfaces: search from both ends, and refuse a normal from the wrong place (2026-12-25; oracle review 2, N4)
+
+**Problem.** A blend that goes all the way round can be stored as an ordinary B-spline patch whose two ends lie on each other, without the periodic flag. For a point near that closure the nearest seed can sit at the wrong end of the parameter window. The search then runs into the end, is held there, and returns the closure curve instead of the point's own foot. F2 read the normal there and reported about 0.05 rad on blends that are tangent to 2e-5.
+
+**Rule.** If the two ends of a window are the same curve in space, a foot held at one end is searched for again from the other end, and the **nearer foot is kept** (`SampledSurf.project`). "The same curve" is measured on the seed grid (ends closer than half a seed step), not read from a flag. That test only decides whether to spend a second search. Taking the nearer of two feet can't make a projection worse, whatever the test says.
+
+**Guard.** The points F2 samples are on the seam, so their feet must come back to them. `normals_at` raises if a foot is farther away than `classify_dist` (the coarse routing tolerance of D-16), and F2 then reports `error`. `error` is never a pass, so this can't let anything through. It replaces an angle measured at the wrong place with a statement that we couldn't measure it.
+
+**Fixtures** (`tests/test_closed_surfaces.py`):
+- Known-good: the turned part with its exact junction blend, stored as B-splines with every periodic flag removed. All V and F checks pass, F2 below 1e-9 rad. Before the fix F2 failed it at 2.9e-3.
+- Known-bad: the same storage with the blend meeting the boss at 1e-3 rad all the way round. F2 fails it and measures 1e-3 to six digits. Before the fix it read 2.9e-3.
+- A whole torus closed both ways, against the closed-form projection, at points around both closures and where they cross.
+- Stock OCCT on the sliced cylinder: F2's angle against the angle taken through the faces' own pcurves, with no projection. The review's r = 1.5 case runs in the fast suite, 13 more under `-m corpus`. Four of the 14 used to fail falsely.
+
+**Effect on the frozen stock cases.** No verdict moves.
+
+**Still open.** Review 1's M3 (a patch with one side collapsed to a point) is a different failure of the same projection. Its strict xfail stays.
 
 ### D-23 Constants added in this PR (open, see D-06)
 

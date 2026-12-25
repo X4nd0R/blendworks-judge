@@ -221,6 +221,7 @@ class SampledSurf(Surface):
     kind: str = "sampled"
     seed_n: int = 41
     _seeds: tuple | None = field(default=None, repr=False)
+    _closed: tuple | None = field(default=None, repr=False)
 
     def eval(self, u, v):
         u, v = _as2(u, v)
@@ -234,6 +235,24 @@ class SampledSurf(Surface):
             U, V = U.ravel(), V.ravel()
             self._seeds = (U, V, self.eval(U, V)[0])
         return self._seeds
+
+    def _closed_directions(self) -> tuple[bool, bool]:
+        """Whether the window's two ends in u (in v) are the same curve in
+        space, measured on the seed grid: closer together than half a seed
+        step. Loose on purpose. It only buys a second start; the nearer foot
+        wins either way. A direction flagged periodic needs none."""
+        if self._closed is None:
+            G = self._seed_grid()[2].reshape(self.seed_n, self.seed_n, 3)
+
+            def closed(A):  # A[i]: the seed row at parameter i of this direction
+                gap = np.linalg.norm(A[-1] - A[0], axis=1).max()
+                return bool(gap < 0.5 * np.linalg.norm(A[1] - A[0], axis=1).max())
+
+            self._closed = (
+                self.u_period is None and closed(G),
+                self.v_period is None and closed(G.transpose(1, 0, 2)),
+            )
+        return self._closed
 
     def _clamp(self, u, v):
         if self.u_period is None:
@@ -279,7 +298,31 @@ class SampledSurf(Surface):
             idx[a : a + 512] = d2.argmin(1)
         u, v = self._newton(P, U[idx], V[idx], lambda u, v, du, dv: self._clamp(u + du, v + dv))
         foot = self.eval(u, v)[0]
-        return u, v, foot, np.linalg.norm(P - foot, axis=1)
+        d = np.linalg.norm(P - foot, axis=1)
+        # On a closed surface that isn't flagged periodic, a search that runs
+        # into one end of the window should carry on from the other end: the
+        # same place in space. Try that and keep the nearer foot.
+        (u0, u1), (v0, v1) = self.u_range, self.v_range
+        cu, cv = self._closed_directions()
+        for flip_u, flip_v in ((cu, False), (False, cv), (cu and cv, cu and cv)):
+            if not (flip_u or flip_v):
+                continue
+            held = np.ones(len(P), bool)
+            if flip_u:
+                held &= (u <= u0) | (u >= u1)
+            if flip_v:
+                held &= (v <= v0) | (v >= v1)
+            i = np.nonzero(held)[0]
+            if len(i) == 0:
+                continue
+            U = np.where(u[i] <= u0, u1, u0) if flip_u else u[i]
+            V = np.where(v[i] <= v0, v1, v0) if flip_v else v[i]
+            U, V = self._newton(P[i], U, V, lambda u, v, du, dv: self._clamp(u + du, v + dv))
+            X = self.eval(U, V)[0]
+            dist = np.linalg.norm(P[i] - X, axis=1)
+            j, better = i[dist < d[i]], dist < d[i]
+            u[j], v[j], foot[j], d[j] = U[better], V[better], X[better], dist[better]
+        return u, v, foot, d
 
     def project_extended(self, P):
         """Projection that may leave the parameter window.
