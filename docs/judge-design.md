@@ -212,10 +212,20 @@ Both parts must hold:
 
 ### D-22 F5: nothing else changed (settled for now; follow-up below)
 
-- **(b)** Every kept result face must lie inside the trimmed base face(s) it sits on.
+- **(b)** Every kept result face must lie inside the trimmed base face(s) it sits on, **except inside material a concave requested fillet adds** (below).
 - **(c)** Every base-face sample farther than `1.5 ×` the contact distance from all requested edges must lie on the result.
 
 Both use our trimmed distances, ≈400 samples per face, and must be ≤ `meta_tol`. Resolution: moving the far bottom face flips between 5e-6 and 2e-5.
+
+**Concave fillets that end on a face (oracle review H2, 2026-12-21).** A concave fillet adds material. Where it runs out through a face (an end cap), that face correctly grows by the fillet's cross-section, so (b) as first written failed every correct open concave fillet, exact or stock (L-bracket inner edge: 0.18 mm "outside"). (b) now ignores a kept-face sample that lies outside its base face only if it is inside the *ideal* added material of a concave requested edge, computed from the case and the base alone (`judge/checks/blend_math.py`):
+
+1. find the point `c` of the edge's ball-centre curve whose normal plane contains the sample `q` (Newton on `sd1(c) = sd2(c) = r`, `(q − c)·(n1 × n2) = 0`, with our own projections onto the untrimmed supports);
+2. `q` is on the air side of both supports;
+3. `|q − c| ≥ r` (outside the ball, so not past the fillet surface);
+4. `q − c` lies between the two contact directions from `c` (so not past a contact line);
+5. `q` is within `1.5 ×` the contact distance of the trimmed base edge, the same zone outside which (c) demands an unchanged base.
+
+All with `meta_tol` slack. Nothing here reads the result beyond the sample's position, so a runner can't widen the region. It is not a second precision test of the fillet: at ≈400 samples per face only a handful land in a spandrel, so a slightly wrong radius is F1's job. What it must do, and is tested to do: pass exact and stock concave fillets on square and oblique end faces; still fail an oversized arc or a chamfer (0.64 mm past the region); give no allowance at a convex edge.
 
 The spec gives F5 no tolerance. We use `meta_tol` (1e-5, "geometric sameness" in M1–M3). **Decision (2026-12-21):** accepted for now. **Follow-up:** add a named F5 key to `tolerances.toml` so it can be pinned separately from `meta_tol`. As with D-15, that belongs to the calibration task on its own branch, with justification, approved by Xandor.
 
