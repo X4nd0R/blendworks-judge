@@ -114,14 +114,12 @@ def surface_of(adaptor: BRepAdaptor_Surface, uv_bounds) -> Surface:
     p, du, dv = gp_Pnt(), gp_Vec(), gp_Vec()
 
     def eval_fn(u, v):
-        n = len(u)
-        P, Su, Sv = np.empty((n, 3)), np.empty((n, 3)), np.empty((n, 3))
-        for i in range(n):
-            adaptor.D1(float(u[i]), float(v[i]), p, du, dv)
-            P[i] = (p.X(), p.Y(), p.Z())
-            Su[i] = (du.X(), du.Y(), du.Z())
-            Sv[i] = (dv.X(), dv.Y(), dv.Z())
-        return P, Su, Sv
+        out = []  # one flat list: three array rows per point cost more than OCCT does
+        for a, b in zip(u.tolist(), v.tolist()):
+            adaptor.D1(a, b, p, du, dv)
+            out += (p.X(), p.Y(), p.Z(), du.X(), du.Y(), du.Z(), dv.X(), dv.Y(), dv.Z())
+        X = np.array(out, dtype=float).reshape(-1, 3, 3)
+        return X[:, 0], X[:, 1], X[:, 2]
 
     u0, u1, v0, v1 = uv_bounds
     du_, dv_ = 0.05 * (u1 - u0), 0.05 * (v1 - v0)
