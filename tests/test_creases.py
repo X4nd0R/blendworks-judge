@@ -12,6 +12,7 @@ from OCP.Geom import Geom_BezierCurve, Geom_BSplineSurface, Geom_SurfaceOfLinear
 from OCP.collections import Array1_gp_Pnt
 from OCP.gp import gp_Dir, gp_Pnt, gp_Vec
 from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeFace
+from OCP.BRepPrimAPI import BRepPrimAPI_MakeCylinder
 
 from fixtures.builders import as_nurbs, as_open_nurbs, filleted_box, corner_locators, rounded_corner_box, turned_locator, turned_part, twisted_wedge, twisted_wedge_locator
 from fixtures.cases import context, fillet_case
@@ -43,14 +44,18 @@ def corner(shape, r=R):
     return context(shape, case=fillet_case(r, corner_locators(), case_class="vertex_blend"))
 
 
-def turned(shape, r, which="junction", **base):
-    return context(shape, case=fillet_case(r, [turned_locator(which)]), base_shape=turned_part(**base))
+@cache
+def hidden_creases(band):
+    return corner(mitred_corner_one_face(R, band))
 
 
 @cache
-def closed_blend():
-    """A blend that closes on itself, stored open and with extra knots."""
-    return turned(with_extra_knots(as_open_nurbs(turned_part(2.0))), 2.0)
+def one_face_corner():
+    return corner(rounded_corner_one_face(R))
+
+
+def turned(shape, r, which="junction", **base):
+    return context(shape, case=fillet_case(r, [turned_locator(which)]), base_shape=turned_part(**base))
 
 
 def f7(ctx):
@@ -71,7 +76,7 @@ def _bspline_of(face):
     return s if isinstance(s, Geom_BSplineSurface) else None
 
 
-@pytest.mark.parametrize("model", [lambda: closed_blend().result, lambda: BrepModel(rounded_corner_one_face(R)), lambda: BrepModel(mitred_corner_one_face(R, 0.1))])
+@pytest.mark.parametrize("model", [lambda: BrepModel(as_nurbs(BRepPrimAPI_MakeCylinder(3.0, 7.0).Shape())), lambda: BrepModel(rounded_corner_one_face(R)), lambda: BrepModel(mitred_corner_one_face(R, 0.1))])
 def test_own_bspline_evaluation_agrees_with_occts(model):
     # OCCT is the second opinion here, not the judge: LocalD1 takes the piece.
     checked = 0
@@ -148,15 +153,15 @@ def with_extra_knots(shape):
 GOOD = {
     "box": lambda: context(filleted_box(R)),
     "box corner, B-splines": lambda: corner(as_nurbs(rounded_corner_box(R))),
-    "box corner in one face": lambda: corner(rounded_corner_one_face(R)),
+    "box corner in one face": one_face_corner,
     "extra knots": lambda: context(with_extra_knots(as_nurbs(filleted_box(R)))),
-    "extra knots, closed": closed_blend,
     "convex rim, nearly a sphere": lambda: turned(turned_part(convex_r=4.9), 4.9, "rim"),
-    "free-form support": lambda: context(twisted_wedge(0.5), case=fillet_case(0.5, [twisted_wedge_locator()]), base_shape=twisted_wedge()),
 }
 
 
 GOOD_SLOW = {
+    "free-form support": lambda: context(twisted_wedge(0.5), case=fillet_case(0.5, [twisted_wedge_locator()]), base_shape=twisted_wedge()),
+    "extra knots, closed": lambda: turned(with_extra_knots(as_open_nurbs(turned_part(2.0))), 2.0),
     "closed, periodic": lambda: turned(as_nurbs(turned_part(2.0)), 2.0),
     "convex rim, nearly a sphere, B-splines": lambda: turned(as_nurbs(turned_part(convex_r=4.9)), 4.9, "rim"),
     "free-form support, r = 2": lambda: context(twisted_wedge(2.0), case=fillet_case(2.0, [twisted_wedge_locator()]), base_shape=twisted_wedge()),
@@ -187,7 +192,7 @@ def test_a_correct_blend_round_a_thin_boss_may_turn_faster_than_the_ball():
 def test_the_one_face_corner_passes_every_other_scored_check_but_f2():
     # F2 gives up on it (error): the patch has a side collapsed to a point,
     # review 1's M3. Not F7's doing, and never a pass by mistake.
-    ctx = corner(rounded_corner_one_face(R))
+    ctx = one_face_corner()
     got = {i: run_check(i, ctx).status for i in ("V1", "V2", "V3", "V4", "V5", "F3", "F4", "F5", "F6", "F7")}
     assert set(got.values()) == {"pass"}, got
     assert run_check("F2", ctx).status == "error"
@@ -196,9 +201,9 @@ def test_the_one_face_corner_passes_every_other_scored_check_but_f2():
 # ---- known bad --------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("band", [0.0, 1e-12, 1e-6, 1e-3, 5.0])
+@pytest.mark.parametrize("band", [0.0, 1e-3, *(pytest.param(w, marks=pytest.mark.corpus) for w in (1e-12, 1e-6, 0.1, 1.5, 5.0))])
 def test_every_crease_of_a_corner_hidden_inside_faces_fails(band):
-    res = f7(corner(mitred_corner_one_face(R, band)))
+    res = f7(hidden_creases(band))
     assert res.status == "fail" and len(res.measured["failed"]) == 3
     if band < 0.01:
         # Between the two cylinders' normals. At the tip cos = 1/2.
@@ -207,7 +212,7 @@ def test_every_crease_of_a_corner_hidden_inside_faces_fails(band):
 
 def test_nothing_else_sees_the_sharp_ones():
     # Why F7 exists. If this ever fails, another check has learned to.
-    ctx = corner(mitred_corner_one_face(R))
+    ctx = hidden_creases(0.0)
     got = {i: run_check(i, ctx).status for i in ("V1", "V2", "V3", "V4", "V5", "F1", "F2", "F3", "F4", "F5", "F6")}
     assert set(got.values()) == {"pass"}, got
 
@@ -226,8 +231,7 @@ def test_a_crease_where_a_face_closes_on_itself_fails():
     srf = Geom_SurfaceOfLinearExtrusion(Geom_BezierCurve(poles), gp_Dir(0, 0, 1))
     m = BrepModel(BRepBuilderAPI_MakeFace(srf, 0.0, 1.0, 0.0, 5.0, 1e-7).Face())
     assert closing_seams(m.faces[0], m) == pytest.approx(math.pi / 2, abs=1e-9)
-    good = closed_blend().result
-    assert max(closing_seams(f, good) for f in good.faces) < 1e-9
+    # The good ones: test_closed_surfaces.py runs F7 on exact closed blends.
 
 
 # ---- how wide a band is caught, and by what -----------------------------------------
@@ -282,7 +286,7 @@ def test_the_recipes_stay_where_kernel_sessions_cannot_read():
     files = [p for d in ("corpus/visible", "atlas") for p in (ROOT / d).rglob("*") if p.suffix in (".json", ".md", ".txt")]
     files += list((ROOT / "docs").glob("0[0134]_*.md"))
     assert files
-    words = ("mitre", "miter", "crease", "one face", "one_face", "stitched", "bent_top", "knot line", "narrow band", "parabola")
+    words = ("mitre", "miter", "crease", "one face", "one_face", "stitched", "bent_top", "knot line", "narrow band", "parabola", "used up", "used-up", "use up")
     for p in files:
         text = p.read_text().lower()
         assert not [w for w in words if w in text], p

@@ -26,6 +26,7 @@ from judge.checks.fillet_analysis import (
 from judge.checks.blend_math import edge_stations, in_blend_gap, section_circle
 from judge.checks.corners import base_corners, corner_of_samples
 from judge.checks.creases import thin_piece_points
+from judge.checks.used_up import UsedUp
 from judge.geom.distance import distance_to_edge, distance_to_model
 
 F1_SAMPLES = 2000  # spec §3B: >= 2,000 points per fillet face
@@ -335,6 +336,24 @@ def _blends_at(base, edges, near, P, N, dist_tol):
     return out
 
 
+def _on_used_up_support(used_up, edges, P, on_a, on_b):
+    """Which samples of a seam between two blend faces are abreast of a
+    support that the two blends should exactly use up. Decided by the
+    ideal contact lines there, not by where on the blends the seam runs: a
+    crease can't be moved out of the way. A face that's a blend of nothing
+    there could be either."""
+    on_a = np.where(on_a.any(axis=0), on_a, True)
+    on_b = np.where(on_b.any(axis=0), on_b, True)
+    out = np.zeros(len(P), bool)
+    for k, e in enumerate(edges):
+        for m in range(k, len(edges)):
+            for s in set(e.supports) & set(edges[m].supports):
+                i = np.nonzero(~out & ((on_a[k] & on_b[m]) | (on_a[m] & on_b[k])))[0]
+                if len(i):
+                    out[i] = used_up.meets_exactly(k, m, s, P[i])
+    return out
+
+
 @check("F2")
 def f2_tangency(ctx: Context) -> CheckResult:
     """G1 along contact seams (blend against support) and, at full corners,
@@ -344,6 +363,11 @@ def f2_tangency(ctx: Context) -> CheckResult:
     corner of the base (judge/checks/corners.py, docs/judge-design.md D-33).
     Which corners are full comes from the case and the base alone. At any
     other corner a crease can be correct: reported, not scored.
+
+    Where correct blends exactly use up a support face, there is no contact
+    seam on it. The seam between the blends is scored instead. If they would
+    overlap past that, it's reported, not scored (judge/checks/used_up.py,
+    D-37; from the case and the base alone).
     """
     if (r := _na("F2", ctx)) is not None:
         return r
@@ -354,11 +378,12 @@ def f2_tangency(ctx: Context) -> CheckResult:
     need = {(k, s) for k, e in enumerate(edges) for s in e.supports}
     have = set()
     corners = base_corners(ctx.base, edges, tol)
+    used_up = ctx.memo("fillet.used_up", lambda: UsedUp(ctx.base, edges, ctx.tol.seam_tol, tol))
     checked, failed, fillet_fillet, creased = [], [], [], []
     for ei, fs in res.edge_uses.items():
         fset = sorted({f for f, _ in fs})
         if len(fset) != 2 or res.edges[ei].degenerated:
-            continue  # V2's business; a crease *inside* one face is D-33's open point
+            continue  # V2's business; a crease *inside* one face is F7's
         a, b = (an.face_class(i) for i in fset)
         if a.kind == b.kind == "kept":
             continue
@@ -371,11 +396,15 @@ def f2_tangency(ctx: Context) -> CheckResult:
             on_a, on_b = (_blends_at(ctx.base, edges, f.near_edges, P, n, an.classify_dist) for f, n in ((a, na), (b, nb)))
             where = corner_of_samples(corners, len(edges), P, on_a, on_b)
             at_full = np.array([v >= 0 and corners[v].full for v in where])
+            at_used_up = _on_used_up_support(used_up, edges, P, on_a, on_b)
+            scored = at_full | at_used_up
             item["corners"] = sorted({int(v) for v in where if v >= 0})
-            item["scored"] = bool(at_full.any())
+            item["at_full_corner"] = bool(at_full.any())
+            item["at_used_up_support"] = bool(at_used_up.any())
+            item["scored"] = bool(scored.any())
             fillet_fillet.append(item)
             if item["scored"]:
-                item["max_scored_angle"] = float(ang[at_full].max())
+                item["max_scored_angle"] = float(ang[scored].max())
                 if not item["max_scored_angle"] <= tol:
                     creased.append(item)
             continue
@@ -390,7 +419,20 @@ def f2_tangency(ctx: Context) -> CheckResult:
             have |= contacts
         else:
             failed.append(item)
-    missing = sorted(need - have)
+    missing, waived = [], []
+    for k, s in sorted(need - have):
+        c = used_up.contact(k, s)
+        # Where two blends should meet, the result has to be there. Whether
+        # they meet tangentially is the seam's question, or F7's if they are
+        # one face.
+        away = 0.0
+        if c.meets and not c.required:
+            new = [f.face for f in an.new_faces]
+            away = float(distance_to_model(c.line, res, new).max()) if new else np.inf
+        if c.required or not away <= an.classify_dist:
+            missing.append((k, s))
+        else:
+            waived.append({"edge": edges[k].locator_index, "support": s, "why": c.reasons, "meets": [edges[m].locator_index for m in c.meets]})
     worst = max([c["max_angle"] for c in checked], default=0.0)
     measured = {
         "max_angle": worst,
@@ -398,6 +440,7 @@ def f2_tangency(ctx: Context) -> CheckResult:
         "contact_seams": _cap(checked),
         "failed": _cap(failed),
         "corners": _cap([{"vertex": c.vertex, "full": c.full, "reason": c.reason} for c in corners.values()]),
+        "used_up_supports": _cap(waived),
         "max_full_corner_angle": max([s["max_scored_angle"] for s in fillet_fillet if s["scored"]], default=0.0),
         "creased_at_full_corner": _cap(creased),
         "fillet_fillet_seams": _cap(fillet_fillet),
@@ -407,7 +450,8 @@ def f2_tangency(ctx: Context) -> CheckResult:
     if failed:
         msg.append(f"{len(failed)} contact seam(s) not tangent within angle_tol")
     if creased:
-        msg.append(f"{len(creased)} seam(s) between blends not tangent within angle_tol at a full corner")
+        where = [w for w, key in (("at a full corner", "at_full_corner"), ("where they use up a support", "at_used_up_support")) if any(c[key] for c in creased)]
+        msg.append(f"{len(creased)} seam(s) between blends not tangent within angle_tol {' or '.join(where)}")
     if missing:
         msg.append("requested edge(s) lack a tangent seam on a support face")
     if msg:
