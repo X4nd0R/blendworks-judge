@@ -177,8 +177,9 @@ def test_f2_chamfer_fails():
 
 def test_f2_ignores_fillet_end_caps_and_reports_fillet_fillet_seams():
     """A two-edge corner without the third edge: the two fillets meet in a
-    mitre at 90 degrees. That's correct geometry, so fillet-fillet seams are
-    reported, not scored (D-19); fillet-to-end-cap seams aren't contacts."""
+    mitre at 90 degrees. That's correct geometry: the third edge is still
+    sharp, so the corner isn't full and the seam is reported, not scored
+    (D-33); fillet-to-end-cap seams aren't contacts."""
     res = run(occt_fillet(box(), R, corner_locators()[:2]), locs=corner_locators()[:2], case_class="vertex_blend")
     assert res["F2"].status == PASS
     ff = res["F2"].measured["fillet_fillet_seams"]

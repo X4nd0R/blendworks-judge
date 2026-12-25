@@ -199,9 +199,36 @@ The scorer (J2/J3) must call `scoring_eligibility`, and must treat a `LocatorErr
 
 - **Scored (contact seams):** a seam between a new face and a kept face that lies on a support surface of an edge the new face is attributed to. The angle between oriented outward normals (`atan2(|n1×n2|, n1·n2)`, at 65 interior points, each side's normal from *our* projection of the seam point onto that face) must be ≤ `angle_tol`. Every requested edge needs a checked tangent contact seam on **both** supports, otherwise F2 fails.
 - **Not scored:** a new face against a kept face that isn't a support, such as a fillet ending against an end face. Those seams aren't supposed to be tangent.
-- **Reported, not scored (decided):** fillet–fillet seams. Rolling-ball corners (sphere patch against cylinders) are G1, but a two-edge mitre is not (stock OCCT and the exact geometry both meet at 90°). **Open:** score these once we can tell which seams *should* be smooth (e.g. tangent edge chains).
+- **Fillet–fillet seams:** scored at full corners, reported everywhere else. See D-33, which replaces the original decision here (reported, never scored).
 
 Resolution: a kink of `θ` at the front seam flips between `5e-5` (pass) and `2e-4` (fail).
+
+### D-33 F2 scores fillet–fillet seams at full corners (decided by Xandor 2026-12-25; oracle review 2, N1)
+
+**Problem.** Round each edge of a corner on its own, let the cylinders run on until they cut each other, and leave out the vertex blend. Every face of that is an exact blend of a requested edge, so F1 and F6 pass; every contact seam is tangent, so F2 passed; and the case was `scored`. The creases between the blends (60° on a box corner) were reported and ignored. This is the default Phase 3 class.
+
+**Definition.** A base vertex is a **full corner** if every sharp edge that ends there is requested, all with the same radius and the same convexity. A base edge is *sharp* if the outward normals of its two sides are more than `angle_tol` apart somewhere along it (`corners.edge_crease`; each side goes through its own pcurve, so a cylinder's seam measures as smooth and doesn't count).
+
+**Why the correct result is smooth there.** Take the convex case (concave is the same with inside and outside swapped). With every sharp edge at the vertex requested alike, the correct result near it is the set a ball of radius `r` can reach from inside the base. Every boundary point of that set is touched by a ball of radius `r` lying wholly in it, so it can't have an outward crease. An inward crease would need a concave edge in the base there, and one convexity rules that out. If one sharp edge isn't requested it has to stay sharp up to the corner, and its neighbours' blends correctly end on each other in a crease. So a crease is wrong at a full corner and can be right at any other.
+
+**Where it is decided.** `judge/checks/corners.py::base_corners(base, edges, angle_tol)`. `edges` come from the case and the base (`analyse_edge`). No function in that module takes a result, and a test holds it to that.
+
+**Which corner a seam belongs to.** Whether a corner is full never depends on the result. Which corner a given seam sits at has to: the seam is the result's. At each of the 65 samples we ask which requested edges each face is a blend of (either family of F6, at the coarse routing tolerance of D-16). The blends of two *different* edges can only meet at a vertex both edges end at, so that vertex is the corner, however far from it the seam runs. We don't use a distance cut-off: a runner could move a crease past one, and on a thin face a correct crease at the far end can be nearer to this vertex than to its own. If a face is no edge's blend at that sample (a free-form patch), any corner of the other face's edges qualifies. If two vertices remain, the nearer one is taken. Samples at a full corner must be within `angle_tol`.
+
+**Not scored, reported:** seams at corners that aren't full, seams between two pieces of one edge's blend (review 2, N8), seams between blends of edges that share no vertex.
+
+This can only turn a pass into a fail. Eligibility (D-18) is unchanged: mixed-kind corners were and are `diagnostic`, and they are never full.
+
+**Fixtures** (`tests/test_full_corners.py`), exact by construction:
+- Known-bad: box corner and pyramid apex without the vertex blend, also rotated and stored as NURBS. F2 is the only check that fails.
+- Known-good: `rounded_corner_box`; `rounded_pyramid_apex` (four cylinders and a sphere cap, new); the box corner with two of three edges, all three choices, checked against its closed-form volume. Creases measure 1e-14 on the first two. On the last the 90° crease is reported and doesn't score.
+- One result with a full corner next to three partial ones: 3 seams scored, 3 creases reported.
+
+The known-bad construction stays in `tests/` and in this file. `corpus/visible`, `atlas/` and docs 00, 01, 03 and 04 can be read from kernel sessions; a test greps them.
+
+**Effect on the frozen stock cases.** One verdict moves: F2 on `rv-pyramid-apex-r1p5`, `pass` → `fail`. Stock's free-form apex patch meets the four cylinders at up to 2.9e-3 rad (29 × `angle_tol`), over tolerance on half the samples. The same angle comes out of the faces' pcurves with no projection involved, so it's in the surface. The case already failed F6 and F3.
+
+**Open: a crease inside one face.** F2 looks at edges of the result. A B-spline surface can have a crease along an interior knot line (C0), and then there's no edge to look at. I stitched two edge blends and their crease into one such face; F1 and F6 pass it. F2 failed it, but only because our projection got stuck at the knot. Hiding *every* crease of a full corner that way takes several stitched faces, and I haven't built one. To close it: read the surface's C0 knot lines and score them like seams.
 
 ### D-20 F3: all edges, at a shared parameter (proposed; stricter than "seams")
 
@@ -409,6 +436,7 @@ That's 3 extra runner invocations per multi-edge case (2 per single-edge case), 
 | **Promote mixed-kind corners to scored once O1 lands** (O1 must cover the patch before the D-18 eligibility rule is dropped) | D-18 | When O1 is implemented |
 | Generator fills `volume_removed` for the equal-radius 3-edge box corner | D-26 | J2 |
 | Generator never emits `area_delta` until A2 exists (test over all generated cases) | D-27 | J2 |
+| Score creases inside a face (C0 knot lines of B-spline blends) like seams | D-33 | Open |
 | Budget M1–M3 variant runs in the pipeline time caps | D-30 | J2 |
 | Scorer calls `scoring_eligibility` and reports diagnostic cases separately | D-18 | J2/J3 |
 

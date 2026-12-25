@@ -37,7 +37,8 @@
         "F2": {
           "status": "pass",
           "role": "scored",
-          "max_angle": 1.49e-05
+          "max_angle": 1.49e-05,
+          "max_full_corner_angle": 0.0
         },
         "F3": {
           "status": "fail",
@@ -118,7 +119,8 @@
         "F2": {
           "status": "pass",
           "role": "scored",
-          "max_angle": 4.5e-05
+          "max_angle": 4.5e-05,
+          "max_full_corner_angle": 1.79e-12
         },
         "F3": {
           "status": "pass",
@@ -198,9 +200,11 @@
           "message": "1 new face(s) fail the rolling-ball test"
         },
         "F2": {
-          "status": "pass",
+          "status": "fail",
           "role": "scored",
-          "max_angle": 1.54e-15
+          "max_angle": 1.54e-15,
+          "max_full_corner_angle": 0.00294,
+          "message": "4 seam(s) between blends not tangent within angle_tol at a full corner"
         },
         "F3": {
           "status": "fail",
@@ -370,7 +374,8 @@
         "F2": {
           "status": "pass",
           "role": "scored",
-          "max_angle": 6.12e-17
+          "max_angle": 6.12e-17,
+          "max_full_corner_angle": 0.0
         },
         "F3": {
           "status": "fail",
@@ -455,6 +460,7 @@
           "status": "fail",
           "role": "scored",
           "max_angle": 0.0,
+          "max_full_corner_angle": 0.0,
           "message": "requested edge(s) lack a tangent seam on a support face"
         },
         "F3": {

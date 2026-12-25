@@ -162,7 +162,7 @@ def stock_fillet(base_shape, case: Case, tol):
 _KEYS = {
     "V5": ["max_gap"],
     "F1": ["max_residual"],
-    "F2": ["max_angle"],
+    "F2": ["max_angle", "max_full_corner_angle"],
     "F3": ["max_gap"],
     "F5": ["kept_faces_max_distance", "far_base_max_distance"],
     "F6": ["max_radius_residual", "max_normal_angle"],
