@@ -809,3 +809,53 @@ def oblique_end_turned_arc():
 def oblique_end_turned_locator():
     phi, R = sum(oblique_end_turned_arc()) / 2, TURNED["R"]
     return {"midpoint": [R * math.cos(phi), R * math.sin(phi), TURNED["tp"]], "tangent": [-math.sin(phi), math.cos(phi), 0.0]}
+
+
+# ---- closed surfaces that don't say so (docs/oracle-review-2.md N4) ---------------------
+
+
+def as_open_nurbs(shape):
+    """``as_nurbs`` with the periodic flag taken off every surface: a full
+    turn is then an ordinary B-spline patch whose two ends happen to lie on
+    each other. Same geometry, same parameters. Kernels build closed blends
+    this way."""
+    from OCP.BRep import BRep_Tool
+    from OCP.BRepBuilderAPI import BRepBuilderAPI_Copy
+    from OCP.TopAbs import TopAbs_FACE
+    from OCP.TopExp import TopExp_Explorer
+    from OCP.TopLoc import TopLoc_Location
+    from OCP.TopoDS import TopoDS
+
+    s = BRepBuilderAPI_Copy(as_nurbs(shape)).Shape()
+    ex = TopExp_Explorer(s, TopAbs_FACE)
+    while ex.More():
+        srf = BRep_Tool.Surface_s(TopoDS.Face(ex.Current()), TopLoc_Location())
+        if srf.IsUPeriodic():
+            srf.SetUNotPeriodic()  # same handle, so the pcurves stay attached
+        if srf.IsVPeriodic():
+            srf.SetVNotPeriodic()
+        ex.Next()
+    return s
+
+
+def turned_part_kinked(r, theta):
+    """``turned_part`` with its junction blend tangent to the plate but
+    meeting the boss at angle ``theta`` all the way round (an arc of radius
+    r / cos(theta) in the profile, like ``tilted_arc_box``)."""
+    Rp, tp, R, h = (TURNED[k] for k in ("Rp", "tp", "R", "h"))
+    rho = r / math.cos(theta)
+    c = (R + r, tp + rho)
+    a = math.pi + theta  # the arc runs from straight down (3 pi / 2) to here
+    mid = (a + 1.5 * math.pi) / 2
+    end = (R, c[1] + rho * math.sin(a))
+    return revolved_profile(
+        [
+            ("line", (0.0, 0.0), (Rp, 0.0)),
+            ("line", (Rp, 0.0), (Rp, tp)),
+            ("line", (Rp, tp), (R + r, tp)),
+            ("arc", (R + r, tp), (c[0] + rho * math.cos(mid), c[1] + rho * math.sin(mid)), end),
+            ("line", end, (R, h)),
+            ("line", (R, h), (0.0, h)),
+            ("line", (0.0, h), (0.0, 0.0)),
+        ]
+    )

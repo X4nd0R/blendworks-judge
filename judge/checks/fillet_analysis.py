@@ -261,9 +261,19 @@ def signed_distance_to_surface(face, C):
     return np.einsum("ij,ij->i", C - foot, n)
 
 
-def normals_at(face, P):
-    """Outward unit normals of a face's surface at the projections of P."""
-    return _outward_at(face, P)[2]
+def normals_at(face, P, on_face_within: float):
+    """Outward unit normals of a face at points of its own boundary.
+
+    Such a point is on the surface, so its projection must come back to it.
+    If the foot is farther away than ``on_face_within``, the normal there
+    says nothing about the point: either the boundary is that far off the
+    face or our projection went wrong. Raises AnalysisError, so the check
+    reports ``error``, never a verdict based on the wrong place."""
+    _, foot, n = _outward_at(face, P)
+    off = float(np.linalg.norm(np.asarray(P, dtype=float).reshape(-1, 3) - foot, axis=1).max())
+    if not off <= on_face_within:
+        raise AnalysisError(f"boundary point of face {face.index} projects {off:.3g} mm away from itself")
+    return n
 
 
 def angle_between(a, b):
