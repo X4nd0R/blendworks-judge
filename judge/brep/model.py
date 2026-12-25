@@ -184,6 +184,8 @@ class EdgeView:
     t1: float = 0.0
     v_first: int = -1
     v_last: int = -1
+    v_start: int = -1  # vertex stored at parameter t0 (orientation-independent), -1 if none
+    v_end: int = -1  # vertex stored at parameter t1
     polyline: np.ndarray = field(default_factory=lambda: np.zeros((0, 3)))
     params: np.ndarray = field(default_factory=lambda: np.zeros(0))
     _adaptor: BRepAdaptor_Curve | None = None
@@ -404,6 +406,11 @@ class BrepModel:
         self.vertices = np.array(
             [_xyz(BRep_Tool.Pnt_s(TopoDS.Vertex(self._vmap.FindKey(i)))) for i in range(1, self._vmap.Extent() + 1)]
         ).reshape(-1, 3)
+        # Tolerances the file *declares* for its vertices. Written by whoever
+        # produced the shape: report them, never judge by them.
+        self.vertex_declared_tol = np.array(
+            [BRep_Tool.Tolerance_s(TopoDS.Vertex(self._vmap.FindKey(i))) for i in range(1, self._vmap.Extent() + 1)]
+        )
 
         self.edges: list[EdgeView] = []
         for i in range(1, self._emap.Extent() + 1):
@@ -411,12 +418,18 @@ class BrepModel:
             deg = bool(BRep_Tool.Degenerated_s(e))
             v1 = TopExp.FirstVertex_s(e, True)
             v2 = TopExp.LastVertex_s(e, True)
+            # Without the edge's orientation: the vertices at t0 and t1 of
+            # the 3D curve, whichever way the edge is used.
+            vs = TopExp.FirstVertex_s(e, False)
+            ve = TopExp.LastVertex_s(e, False)
             ev = EdgeView(
                 index=i - 1,
                 shape=e,
                 degenerated=deg,
                 v_first=self._vmap.FindIndex(v1) - 1 if not v1.IsNull() else -1,
                 v_last=self._vmap.FindIndex(v2) - 1 if not v2.IsNull() else -1,
+                v_start=self._vmap.FindIndex(vs) - 1 if not vs.IsNull() else -1,
+                v_end=self._vmap.FindIndex(ve) - 1 if not ve.IsNull() else -1,
             )
             if not deg:
                 if BRep_Tool.Curve_s(e, 0.0, 0.0) is None:
