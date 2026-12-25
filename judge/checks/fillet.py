@@ -21,7 +21,7 @@ from judge.checks.fillet_analysis import (
     not_applicable,
     signed_distance_to_surface,
 )
-from judge.checks.blend_math import in_blend_gap
+from judge.checks.blend_math import edge_stations, in_blend_gap, section_circle
 from judge.geom.distance import distance_to_edge, distance_to_model
 
 F1_SAMPLES = 2000  # spec §3B: >= 2,000 points per fillet face
@@ -45,8 +45,31 @@ def _cap(items):
 # ---- F1 rolling ball -------------------------------------------------------
 
 
+def _ball_residuals(base, edges, near, P, N):
+    """The rolling-ball residual of each sample against its best-fitting
+    nearby edge: put the ball's centre at c = p - s r n and measure how far
+    c is from being exactly r inside (convex) / outside (concave) both
+    supports. Returns (residual, index of that edge)."""
+    best = np.full(len(P), np.inf)
+    which = np.full(len(P), -1)
+    for k in near:
+        e = edges[k]
+        C = P - e.convexity * e.radius * N  # ball centre
+        target = -e.convexity * e.radius
+        res = np.maximum(
+            np.abs(signed_distance_to_surface(base.faces[e.supports[0]], C) - target),
+            np.abs(signed_distance_to_surface(base.faces[e.supports[1]], C) - target),
+        )
+        better = res < best
+        best[better], which[better] = res[better], k
+    return best, which
+
+
 @check("F1")
 def f1_rolling_ball(ctx: Context) -> CheckResult:
+    """True rolling-ball envelope. Diagnostic since D-32: it runs on every
+    case and is reported, but F6 is the scored radius check
+    (judge/score/roles.py)."""
     if (r := _na("F1", ctx)) is not None:
         return r
     an = classify(ctx)
@@ -61,18 +84,7 @@ def f1_rolling_ball(ctx: Context) -> CheckResult:
             failed.append({"face": fc.face, "reason": "new face near no requested edge"})
             continue
         _, P, N = rf.sample(n_min=F1_SAMPLES)
-        best = np.full(len(P), np.inf)
-        which = np.full(len(P), -1)
-        for k in fc.near_edges:
-            e = edges[k]
-            C = P - e.convexity * e.radius * N  # ball centre
-            target = -e.convexity * e.radius
-            res = np.maximum(
-                np.abs(signed_distance_to_surface(ctx.base.faces[e.supports[0]], C) - target),
-                np.abs(signed_distance_to_surface(ctx.base.faces[e.supports[1]], C) - target),
-            )
-            better = res < best
-            best[better], which[better] = res[better], k
+        best, which = _ball_residuals(ctx.base, edges, fc.near_edges, P, N)
         face_max = float(best.max())
         worst = max(worst, face_max)
         info = {"face": fc.face, "samples": int(len(P)), "max_residual": face_max, "edges": fc.near_edges}
@@ -103,6 +115,172 @@ def f1_rolling_ball(ctx: Context) -> CheckResult:
             msg.append(f"requested edge(s) {missing} have no verified fillet face")
         return CheckResult("F1", FAIL, measured, "; ".join(msg))
     return CheckResult("F1", PASS, measured)
+
+
+# ---- F6 constant-radius tangent blend -------------------------------------------
+
+
+def _section_residuals(base, e, P, N):
+    """Each sample against the circular section of edge ``e`` in the plane
+    normal to the base edge through the sample (blend_math.section_circle).
+
+    Returns (radius residual | |p - C| - r | in mm, angle in radians between
+    the surface normal's in-plane part and the circle's radial direction,
+    valid). Invalid samples (no station, no section) get inf.
+    """
+    f1, f2 = (base.faces[i] for i in e.supports)
+    s, r = e.convexity, e.radius
+    pos = np.full(len(P), np.inf)
+    ang = np.full(len(P), np.inf)
+    E, T, ok = edge_stations(base.edges[e.base_edge], P)
+    if not ok.any():
+        return pos, ang, ok
+    i = np.nonzero(ok)[0]
+    C, _, _, _, _, conv = section_circle(f1, f2, s, r, E[i], T[i])
+    d = P[i] - C
+    dist = np.linalg.norm(d, axis=1)
+    n_in = N[i] - np.einsum("ij,ij->i", N[i], T[i])[:, None] * T[i]
+    n_len = np.linalg.norm(n_in, axis=1)
+    good = conv & (dist > 0.5 * r) & (n_len > 0.5)
+    radial = s * d / np.where(dist > 0, dist, 1.0)[:, None]
+    a = angle_between(n_in, radial)
+    pos[i] = np.where(good, np.abs(dist - r), np.inf)
+    ang[i] = np.where(good, a, np.inf)
+    ok[i] = good
+    return pos, ang, ok
+
+
+ROLLING_BALL, EDGE_NORMAL = "rolling_ball", "edge_normal_section"
+
+
+def blend_face_fit(base, edges, near, P, N, rtol, atol) -> dict:
+    """Which blend family the samples (P, N) of one face fit, **as a whole**.
+
+    ``family`` is ROLLING_BALL if every sample passes the rolling-ball test,
+    else EDGE_NORMAL if every sample passes the edge-normal section test,
+    else None. A face whose samples each fit *some* family, but not all the
+    same one, gets None and ``mixed`` = True: two correct surfaces stitched
+    together inside one face are not one blend.
+
+    The section test is only evaluated when the ball test doesn't already
+    pass the whole face (it costs ~20x more), so a rolling-ball face reports
+    ``fit_edge_normal_section`` = None, meaning "not measured".
+    """
+    ball, which_ball = _ball_residuals(base, edges, near, P, N)
+    by_ball = ball <= rtol
+    out = {
+        "samples": int(len(P)),
+        "family": None,
+        "mixed": False,
+        "fit_rolling_ball": int(by_ball.sum()),
+        "ball_max_residual": float(ball.max()),
+        "fit_edge_normal_section": None,
+        "fit_neither": None,
+        "no_section": None,
+        "section_max_radius_residual": None,
+        "section_max_normal_angle": None,
+        "edges": list(near),
+        "edges_fit": [],
+    }
+    if by_ball.all():
+        return {**out, "family": ROLLING_BALL, "fit_neither": 0, "edges_fit": sorted({int(k) for k in which_ball})}
+    score = np.full(len(P), np.inf)
+    pos = np.full(len(P), np.inf)
+    ang = np.full(len(P), np.inf)
+    which_sec = np.full(len(P), -1)
+    for k in near:
+        pk, ak, _ = _section_residuals(base, edges[k], P, N)
+        sk = np.maximum(pk / rtol, ak / atol)
+        better = sk < score
+        score[better], pos[better], ang[better], which_sec[better] = sk[better], pk[better], ak[better], k
+    by_sec = score <= 1.0
+    finite = np.isfinite(pos)
+    out.update(
+        fit_edge_normal_section=int(by_sec.sum()),
+        fit_neither=int((~by_ball & ~by_sec).sum()),
+        no_section=int((~finite).sum()),
+        section_max_radius_residual=float(pos[finite].max()) if finite.any() else None,
+        section_max_normal_angle=float(ang[finite].max()) if finite.any() else None,
+    )
+    if by_sec.all():
+        out.update(family=EDGE_NORMAL, edges_fit=sorted({int(k) for k in which_sec}))
+    else:
+        out["mixed"] = bool((by_ball | by_sec).all())
+    return out
+
+
+@check("F6")
+def f6_constant_radius_blend(ctx: Context) -> CheckResult:
+    """Constant-radius tangent blend: every new face is made of circular
+    cross-sections of radius r that are tangent to both support faces.
+
+    "Cross-section" needs a plane. Two families satisfy the definition
+    (docs/judge-design.md D-32), and **each face must fit one of them
+    throughout**:
+
+    * **rolling ball**: the F1 test on every sample. Its sections are
+      circles in planes normal to the ball-centre curve. This is also what
+      a ball trapped in a corner leaves behind (the sphere patch where three
+      fillets meet).
+    * **edge-normal sections**: for every sample, the plane normal to the
+      base edge through it. The section is the circle of radius r in that
+      plane tangent to both supports' traces; the sample must be at
+      distance r from its centre (``radius_tol``, a pure distance) and the
+      surface normal's in-plane part must be radial (``angle_tol``).
+
+    Different faces of one result may use different families (edge-normal
+    fillets meeting in a corner sphere). Where the angle between the
+    supports is constant along the edge the two coincide. Everything a
+    sample is compared with comes from the case and the base.
+    """
+    if (r := _na("F6", ctx)) is not None:
+        return r
+    an = classify(ctx)
+    edges = an.edges
+    rtol, atol = ctx.tol.radius_tol, ctx.tol.angle_tol
+    covered: set[int] = set()
+    faces_out, failed = [], []
+    worst_pos = worst_ang = worst_ball = 0.0
+    for fc in an.new_faces:
+        rf = ctx.result.faces[fc.face]
+        if not fc.near_edges:
+            failed.append({"face": fc.face, "reason": "new face near no requested edge"})
+            continue
+        _, P, N = rf.sample(n_min=F1_SAMPLES)
+        info = {"face": fc.face, **blend_face_fit(ctx.base, edges, fc.near_edges, P, N, rtol, atol)}
+        faces_out.append(info)
+        if info["family"] is None:
+            failed.append(info)
+            continue
+        covered |= set(info["edges_fit"])
+        if info["family"] == ROLLING_BALL:
+            worst_ball = max(worst_ball, info["ball_max_residual"])
+        else:
+            worst_pos = max(worst_pos, info["section_max_radius_residual"])
+            worst_ang = max(worst_ang, info["section_max_normal_angle"])
+    missing = [e.locator_index for k, e in enumerate(edges) if k not in covered]
+    measured = {
+        "radius_tol": rtol,
+        "angle_tol": atol,
+        "max_ball_residual": worst_ball,  # over faces that fit the rolling ball
+        "max_radius_residual": worst_pos,  # over faces that fit edge-normal sections
+        "max_normal_angle": worst_ang,
+        "new_faces": _cap(faces_out),
+        "failed": _cap(failed),
+        "edges_without_verified_face": missing,
+    }
+    if failed or missing:
+        msg = []
+        if failed:
+            mixed = sum(1 for f in failed if f.get("mixed"))
+            msg.append(
+                f"{len(failed)} new face(s) do not fit one radius-r tangent blend family throughout"
+                + (f" ({mixed} mix the two families)" if mixed else "")
+            )
+        if missing:
+            msg.append(f"requested edge(s) {missing} have no verified blend face")
+        return CheckResult("F6", FAIL, measured, "; ".join(msg))
+    return CheckResult("F6", PASS, measured)
 
 
 # ---- seams -------------------------------------------------------------------

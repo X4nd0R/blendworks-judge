@@ -195,6 +195,12 @@ class EdgeView:
     def closed(self) -> bool:
         return self.v_first == self.v_last
 
+    @property
+    def analytic(self) -> tuple | None:
+        """("line", P0, D) or ("circle", C, X, Y, R) when the edge's curve is
+        one, else None. The formula holds outside [t0, t1] too."""
+        return self._analytic
+
     def eval_d2(self, t):
         """Points, first and second derivatives at parameters t (n,)."""
         t = np.atleast_1d(np.asarray(t, dtype=float))

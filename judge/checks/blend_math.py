@@ -16,7 +16,7 @@ from __future__ import annotations
 
 import numpy as np
 
-from judge.geom.distance import project_to_face_surface
+from judge.geom.distance import distance_to_edge, project_to_face_surface
 
 # Newton residuals below this (mm) count as converged: five orders below the
 # tightest scoring tolerance, far above rounding on parts of ordinary size.
@@ -110,3 +110,132 @@ def in_blend_gap(f1, f2, s: int, r: float, Q, tol: float) -> np.ndarray:
     a, b = (d1 - g * d2) / den, (d2 - g * d1) / den
     with np.errstate(invalid="ignore"):
         return ok & (s * sd1 <= tol) & (s * sd2 <= tol) & (dist >= r - tol) & (a >= -tol) & (b >= -tol)
+
+
+# ---- sections normal to the edge ------------------------------------------------
+
+
+def edge_stations(edge, P):
+    """For each point, the station of the edge whose normal plane contains it:
+    the point E on the edge's curve with (p - E) . T = 0, T the unit tangent.
+
+    A line or circle is used as the whole curve, so a point beyond the end of
+    a straight edge (a fillet running out through a slanted face) still has
+    a station. Any other curve has no natural extension: points past its ends
+    come back with ok = False.
+
+    Returns (E, T, ok).
+    """
+    P = np.asarray(P, dtype=float).reshape(-1, 3)
+    spec = edge.analytic
+    if spec is not None and spec[0] == "line":
+        _, P0, D = spec
+        t = (P - P0) @ D
+        return P0 + t[:, None] * D, np.repeat(D[None], len(P), 0), np.ones(len(P), bool)
+    if spec is not None and spec[0] == "circle":
+        _, C, X, Y, R = spec
+        x, y = (P - C) @ X, (P - C) @ Y
+        rho = np.hypot(x, y)
+        ok = rho > 1e-9 * R
+        c, sn = np.where(ok, x / np.where(ok, rho, 1), 1.0), np.where(ok, y / np.where(ok, rho, 1), 0.0)
+        return C + R * (c[:, None] * X + sn[:, None] * Y), -sn[:, None] * X + c[:, None] * Y, ok
+    _, E, t = distance_to_edge(P, edge)
+    _, D1, _ = edge.eval_d2(t)
+    T = D1 / np.linalg.norm(D1, axis=1)[:, None]
+    off = np.abs(np.einsum("ij,ij->i", P - E, T))
+    return E, T, off <= 1e-9 * (1.0 + np.linalg.norm(P - E, axis=1))
+
+
+def _trace_normal(face, x, T):
+    """At the foot of x on the face: signed distance, the outward normal n,
+    and m = the unit outward normal *within the plane normal to T* of the
+    face's trace in that plane (n with its T-component removed)."""
+    sd, n, mag = signed_distance_and_normal(face, x)
+    m = n - np.einsum("ij,ij->i", n, T)[:, None] * T
+    ml = np.linalg.norm(m, axis=1)
+    ok = (mag > 1e-12) & (ml > 1e-6)
+    return sd, n, m / np.where(ok, ml, 1.0)[:, None], ok
+
+
+def section_circle(f1, f2, s: int, r: float, E, T, iters: int = 25):
+    """The blend's cross-section in the plane through E normal to T.
+
+    Cut both supports with that plane: two planar curves (the traces). The
+    constant-radius section is the circle of radius r in the plane that is
+    tangent to both traces, on the solid's side for a convex edge (s = +1)
+    and the air side for a concave one. With x_i the tangency point on
+    trace i and m_i the trace's outward in-plane unit normal there:
+
+        x_i on support i,   (x_i - E) . T = 0,   x_1 - s r m_1 = x_2 - s r m_2  (= centre C)
+
+    Six equations for x_1, x_2, solved by Newton. The only second-order
+    information needed is how m_i turns along its trace (the trace's
+    curvature), taken by a finite difference along the trace; it affects the
+    convergence rate, not the solution. Started from the rolling ball's
+    contacts near E, which use the base only.
+
+    Returns (C, x1, x2, m1, m2, converged).
+    """
+    E = np.asarray(E, dtype=float).reshape(-1, 3)
+    T = np.asarray(T, dtype=float).reshape(-1, 3)
+    n_pts = len(E)
+    c0, n1, n2, _ = ball_centre_near(f1, f2, s, r, E)
+    x = [c0 + s * r * n1, c0 + s * r * n2]
+    faces = (f1, f2)
+    # An orthonormal basis (b1, b2) of each plane.
+    a = np.where((np.abs(T[:, 0]) < 0.9)[:, None], np.array([1.0, 0.0, 0.0]), np.array([0.0, 1.0, 0.0]))
+    b1 = np.cross(T, a)
+    b1 /= np.linalg.norm(b1, axis=1)[:, None]
+    b2 = np.cross(T, b1)
+    h = 1e-3 * r
+    alive = np.ones(n_pts, bool)
+    done = np.zeros(n_pts, bool)
+
+    def residual(x):
+        parts = [_trace_normal(f, xi, T) for f, xi in zip(faces, x)]
+        c = [xi - s * r * p[2] for xi, p in zip(x, parts)]
+        dc = c[0] - c[1]
+        F = np.column_stack(
+            [
+                parts[0][0],
+                np.einsum("ij,ij->i", x[0] - E, T),
+                parts[1][0],
+                np.einsum("ij,ij->i", x[1] - E, T),
+                np.einsum("ij,ij->i", dc, b1),
+                np.einsum("ij,ij->i", dc, b2),
+            ]
+        )
+        return F, parts, c
+
+    for _ in range(iters):
+        F, parts, c = residual(x)
+        alive &= parts[0][3] & parts[1][3]
+        done = alive & (np.max(np.abs(F), axis=1) < CONVERGED)
+        if not (alive & ~done).any():
+            break
+        J = np.zeros((n_pts, 6, 6))
+        for i, (f, xi, (sd, n, m, _ok)) in enumerate(zip(faces, x, parts)):
+            w = np.cross(T, n)
+            w /= np.maximum(np.linalg.norm(w, axis=1), 1e-300)[:, None]
+            # How m turns along the trace.
+            xh = xi + h * w
+            _, _, mh, okh = _trace_normal(f, xh, T)
+            dm = np.where(okh[:, None], (mh - m) / h, 0.0)
+            Dc = np.eye(3)[None] - s * r * dm[:, :, None] * w[:, None, :]
+            sign = 1.0 if i == 0 else -1.0
+            J[:, 2 * i, 3 * i : 3 * i + 3] = n
+            J[:, 2 * i + 1, 3 * i : 3 * i + 3] = T
+            J[:, 4, 3 * i : 3 * i + 3] = sign * np.einsum("ij,ijk->ik", b1, Dc)
+            J[:, 5, 3 * i : 3 * i + 3] = sign * np.einsum("ij,ijk->ik", b2, Dc)
+        det = np.linalg.det(J)
+        alive &= np.abs(det) > 1e-12
+        step = np.zeros((n_pts, 6))
+        go = alive & ~done
+        if go.any():
+            step[go] = np.linalg.solve(J[go], -F[go][..., None])[..., 0]
+        size = np.linalg.norm(step, axis=1)
+        step *= np.minimum(1.0, r / np.where(size > 0, size, 1.0))[:, None]
+        x = [x[0] + step[:, :3], x[1] + step[:, 3:]]
+    F, parts, c = residual(x)
+    done = alive & parts[0][3] & parts[1][3] & (np.max(np.abs(F), axis=1) < CONVERGED)
+    return 0.5 * (c[0] + c[1]), x[0], x[1], parts[0][2], parts[1][2], done
