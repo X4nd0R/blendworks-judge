@@ -199,7 +199,7 @@ The scorer (J2/J3) must call `scoring_eligibility`, and must treat a `LocatorErr
 
 - **Scored (contact seams):** a seam between a new face and a kept face that lies on a support surface of an edge the new face is attributed to. The angle between oriented outward normals (`atan2(|n1×n2|, n1·n2)`, at 65 interior points, each side's normal from *our* projection of the seam point onto that face) must be ≤ `angle_tol`. Every requested edge needs a checked tangent contact seam on **both** supports, otherwise F2 fails.
 - **Not scored:** a new face against a kept face that isn't a support, such as a fillet ending against an end face. Those seams aren't supposed to be tangent.
-- **Fillet–fillet seams:** scored at full corners, reported everywhere else. See D-33, which replaces the original decision here (reported, never scored).
+- **Fillet–fillet seams:** scored at full corners (D-33) and where the blends exactly use up a support (D-37), reported everywhere else. D-33 replaces the original decision here (reported, never scored).
 
 Resolution: a kink of `θ` at the front seam flips between `5e-5` (pass) and `2e-4` (fail).
 
@@ -335,7 +335,7 @@ We didn't use review 2's suggestion of going on along the end tangent. It's righ
 
 **Effect on the frozen stock cases.** No verdict moves.
 
-**Seen on the way, not changed.** If the sawn-off part leaves nothing of a support but what the blend covers, the correct result has no contact seam on that support and F2 fails it ("lack a tangent seam"), in either storage. That is face consumption, open since review 1 (M4).
+**Seen on the way, not changed.** If the sawn-off part leaves nothing of a support but what the blend covers, the correct result has no contact seam on that support and F2 fails it ("lack a tangent seam"), in either storage. That is face consumption, open since review 1 (M4); settled in D-37.
 
 ### D-35 Closed free-form surfaces: search from both ends, and refuse a normal from the wrong place (2026-12-25; oracle review 2, N4)
 
@@ -399,6 +399,42 @@ A sharp crease of angle *a* contributes *a* over no length. Smoothed over a band
 **Effect on the frozen stock cases.** `rv-pyramid-apex-r1p5` gets a new failure: its apex patch turns 0.74 rad/mm where the ball that belongs there turns 1/r = 0.667, excess 0.046 rad. It already failed F6, F2 and F3. The diagnostic `rv-lbracket-convex-concave-r2` fails F7 as well (1.54 rad within 0.065 mm). The rest pass; the closest is `rv-sliced-cylinder-r2`, 4.8e-5 rad against 1e-4. No other status moves.
 
 **Calibration note.** F7 borrows `angle_tol`. The excess adds up over a stretch, so an approximated blend that ripples uses up more of it than F2's pointwise angle does.
+
+### D-37 Used-up support faces (rule by Xandor, `02_JUDGE_SPEC.md`; method proposed 2026-12-25; oracle review 1, M4)
+
+**Problem.** F2 asked every requested edge for a tangent seam on both supports. If the correct fillets leave nothing of a support, there's no such seam, and F2 failed the correct result.
+
+**What decides** (`judge/checks/used_up.py`, from the case and the base only): the ideal blend's **contact line** on the support, computed at stations along the edge, abreast of every corner of the support, and past open ends where the blend runs on (D-34).
+
+| The contact line | F2 |
+|---|---|
+| runs over something that's left of the support, anywhere, by more than `seam_tol` | contact seam required, as before |
+| **coincides** with another blend's contact line facing it | exactly used up: no contact seam, and the seam between the blends is scored at `angle_tol` |
+| lies inside the strip another blend takes off | past it: the seam between the blends is reported, not scored |
+| lies beyond a sharp convex border of the support | nothing to ask for: the blend runs out through the face behind the border |
+
+- *Coincides* means apart by at most `seam_tol`, or overlapping by *g* with *g*/√(r₁r₂) ≤ `angle_tol`. That ratio is the angle at which the two ideal arcs then cross, so what lands on this side has a crease of at most `angle_tol` if it's correct. It must also hold a little further along the edge: contact lines that merely cross in a point (a box corner, a taper) don't count.
+- Where the seam is scored is decided by the contact lines abreast of it, not by where on the blends it runs. A runner can't move a crease out of the scored zone.
+- An exactly used-up support also needs the result to pass through the contact line. If the blends are one face there, F7 looks inside it.
+- An edge can use up a support alone, by coming back round: a boss of radius 5 rounded with r = 5 is a half ball.
+
+**When in doubt, the seam stays required.** It's only waived if the *whole* contact line is accounted for. A line we can't compute, a border that is smooth, or a wall rising from the support (the ball doesn't fit there) waives nothing. Where the wedge varies and the two blend families of F6 disagree, the contact seam is only waived if neither family has one short of it, and the blend seam is scored. Full corners (D-33) are scored as before; this only adds seams to score there.
+
+**Fixtures** (`tests/test_used_up.py`, `tests/fixtures/used_up.py`; arcs written down from centre and radius):
+
+| | Exactly used up | Past it | Something left |
+|---|---|---|---|
+| Known-good | rib of width 2r as two faces and as one; radii 2 and 6 on a width of 8; a step whose convex and concave blends share the riser; the half ball | rib of width 7 with r = 4, ridge of 0.25 rad reported; the rim cut by (1, .3, .4); a top as wide as r, and narrower | rib of width 8.5; the rim cut further out; the boss with r = 4.9 |
+| Known-bad | radii 2 and 6 with one blend 9e-6 mm low: a crease of 2.4e-3 rad that only F2 sees | (nothing is scored there) | the top lost on the rib with 0.5 mm of it left, and with 1.6e-5 mm left, which only F2 sees; the rim with its top lost |
+
+The decision itself is also tested on bases alone: a taper, a 0.05 mm tab that just reaches the contact line, a wall, a box corner, and under `-m corpus` a top with round ends and B-spline bases.
+
+**Effect on the frozen stock cases.** No verdict moves. None of them uses up a whole support; the thin box, where two fillets touch in one point, still gets no result from stock OCCT.
+
+**Limits.**
+- `have` in F2 credits a contact seam to every requested edge near the blend face, so on a rib the loss of *one* of the two seams on the top goes unnoticed by F2 (D-19, unchanged).
+- What the blend does after it leaves the support (roll on over the border, or run out) is still judged by F6 against the two original supports. Whether such a case should be `success` at all is the case author's call (the lip in the Atlas).
+- Cost: nothing unless a contact seam is missing or two blends meet; then under 1 s on analytic bases and up to about 10 s on a B-spline base.
 
 ### D-23 Constants added in this PR (open, see D-06)
 
