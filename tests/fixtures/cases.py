@@ -45,3 +45,20 @@ def fillet_case(r, locs, case_class="single_edge", outcome="success", n_ops=1):
             "corpus_version": "0.0.0",
         }
     )
+
+
+def groups_case(groups, case_class="vertex_blend", case_id="gc-test"):
+    """``groups``: [(radius, [locator, ...]), ...], one simultaneous fillet
+    (docs/judge-design.md D-05)."""
+    return Case.parse(
+        {
+            "id": case_id,
+            "class": case_class,
+            "family": "test",
+            "params": {},
+            "ops": [{"op": "fillet", "radius": r, "edges": list(ls)} for r, ls in groups],
+            "expect": {"outcome": "success", "analytic": None},
+            "provenance": "hand",
+            "corpus_version": "0.0.0",
+        }
+    )

@@ -80,6 +80,10 @@ class EdgeLocator:
 
 @dataclass(frozen=True)
 class FilletOp:
+    """One radius group. A case's ``ops`` are radius groups of a single
+    simultaneous fillet operation, not a sequence (docs/judge-design.md
+    D-05); every locator resolves on the base solid."""
+
     radius: float
     edges: tuple[EdgeLocator, ...]
     op: str = "fillet"

@@ -11,13 +11,13 @@ import pytest
 
 import judge.checks.metamorphic as mm
 from fixtures.builders import BOX, box, corner_locators, filleted_box, rounded_corner_box
-from fixtures.cases import fillet_case
+from fixtures.cases import fillet_case, groups_case
 from judge.brep import BrepModel
 from judge.brep.transform import transform_shape
 from judge.cases import load_case, locate_all
 from judge.checks.base import ERROR, FAIL, NA, PASS, Context, run_check
 from judge.tolerances import load_tolerances
-from occt_ref import occt_fillet
+from occt_ref import occt_fillet, occt_fillet_groups
 
 L, W, H = BOX
 R = 4.0
@@ -74,16 +74,54 @@ def test_m3_is_na_for_single_edge_cases():
     assert run_check("M3", ctx_for(SINGLE, box(), filleted_box(R), {})).status == NA
 
 
+MIXED = groups_case([(4.0, corner_locators()[:1]), (3.0, corner_locators()[1:2]), (2.0, corner_locators()[2:])])
+
+
+def _radii(case):
+    return [r for r, _ in case.all_edges]
+
+
+@pytest.mark.parametrize("case", [CORNER, MIXED], ids=["one_group", "three_groups"])
 @pytest.mark.parametrize("mid", ["M1", "M2", "M3"])
-def test_variant_locators_name_the_image_of_the_original_edges(mid):
-    v = mm.make_variants(CORNER)[mid]
+def test_variant_locators_name_the_image_of_the_original_edges(mid, case):
+    """Variant edge j is the image of original edge permutation[j], with the
+    same radius (scaled by k for M2)."""
+    v = mm.make_variants(case)[mid]
     base, vbase = BrepModel(box()), BrepModel(transform_shape(box(), v.matrix))
-    orig = locate_all(base, CORNER.ops[0].edges, 1e-4)
-    var = locate_all(vbase, v.case.ops[0].edges, 1e-4 * v.scale)
+    orig = locate_all(base, [l for _, l in case.all_edges], 1e-4)
+    var = locate_all(vbase, [l for _, l in v.case.all_edges], 1e-4 * v.scale)
     perm = v.permutation or tuple(range(3))
     for j, le in enumerate(var):
         expect = (v.matrix[:3, :3] @ orig[perm[j]].ref_point) + v.matrix[:3, 3]
         assert np.linalg.norm(le.ref_point - expect) < 1e-9 * max(1, v.scale)
+        assert _radii(v.case)[j] == pytest.approx(_radii(case)[perm[j]] * v.scale)
+
+
+def test_m3_shuffles_groups_and_edges_within_groups():
+    v = mm.make_variants(MIXED)["M3"]
+    assert v.permutation != (0, 1, 2)
+    assert len(v.case.ops) == 3 and sorted(op.radius for op in v.case.ops) == [2.0, 3.0, 4.0]
+    two_groups = groups_case([(4.0, corner_locators()[:2]), (2.0, corner_locators()[2:])])
+    for case_id in ("a", "b", "c", "d", "e"):
+        c = two_groups.parse({**two_groups.to_json(), "id": f"gc-{case_id}"})
+        v = mm.make_variants(c)["M3"]
+        # each group keeps its own edges, whatever the order
+        for op in v.case.ops:
+            assert {tuple(e.midpoint) for e in op.edges} == {
+                tuple(e.midpoint) for o in c.ops if o.radius == op.radius for e in o.edges
+            }
+
+
+@pytest.mark.parametrize("mid", ["M1", "M2", "M3"])
+def test_stock_occt_mixed_radius_corner_is_consistent(mid, tmp_path):
+    from judge.brep import read_brep
+
+    v = mm.make_variants(MIXED)[mid]
+    lc = load_case(mm.materialize(v, box(), tmp_path / v.case.id))
+    vgroups = [(op.radius, [{"midpoint": list(e.midpoint), "tangent": list(e.tangent)} for e in op.edges]) for op in lc.case.ops]
+    ogroups = [(op.radius, [{"midpoint": list(e.midpoint), "tangent": list(e.tangent)} for e in op.edges]) for op in MIXED.ops]
+    res = check(mid, MIXED, box(), occt_fillet_groups(box(), ogroups), occt_fillet_groups(read_brep(lc.base_path), vgroups))
+    assert res.status == PASS, res.message
 
 
 def test_analytic_expectations_scale_with_the_variant():

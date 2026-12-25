@@ -42,6 +42,7 @@ class Variant:
     case: Case
     matrix: np.ndarray  # 4x4, original frame -> variant frame
     scale: float
+    # M3: variant edge j (in case.all_edges order) is original edge permutation[j]
     permutation: tuple[int, ...] | None = None
 
 
@@ -86,7 +87,9 @@ def not_applicable(case: Case, mid: str) -> str | None:
     return None
 
 
-def _variant_case(case: Case, mid: str, M: np.ndarray, k: float, perm) -> Case:
+def _variant_case(case: Case, mid: str, M: np.ndarray, k: float, order=None) -> Case:
+    """``order``: None, or a list of (original op index, [edge indices]) giving
+    the variant's op order and each op's edge order (M3)."""
     R = M[:3, :3] / k
     obj = case.to_json()
     obj["id"] = f"{case.id}-{mid.lower()}"
@@ -97,9 +100,9 @@ def _variant_case(case: Case, mid: str, M: np.ndarray, k: float, perm) -> Case:
             p = M[:3, :3] @ np.asarray(e["midpoint"], float) + M[:3, 3]
             t = R @ np.asarray(e["tangent"], float)
             edges.append({**e, "midpoint": [float(v) for v in p], "tangent": [float(v) for v in t / np.linalg.norm(t)]})
-        if perm is not None:
-            edges = [edges[i] for i in perm]
         ops.append({**op, "radius": op["radius"] * k, "edges": edges})
+    if order is not None:
+        ops = [{**ops[oi], "edges": [ops[oi]["edges"][i] for i in idx]} for oi, idx in order]
     obj["ops"] = ops
     an = obj["expect"].get("analytic")
     if an:
@@ -122,14 +125,17 @@ def make_variants(case: Case) -> dict[str, Variant]:
     M[:3, :3] *= k
     out["M2"] = Variant("M2", _variant_case(case, "M2", M, k, None), M, k)
     if not_applicable(case, "M3") is None:
-        if len(case.ops) != 1:
-            raise ValueError("M3 supports single-op cases (docs/judge-design.md D-05)")
-        n = len(case.ops[0].edges)
+        # D-05: ops are radius groups of one operation, so "shuffle the edge
+        # list" shuffles the groups and the edges within each group.
         rng = _rng(case, "M3")
+        sizes = [len(op.edges) for op in case.ops]
+        starts = np.concatenate([[0], np.cumsum(sizes)[:-1]])
+        n = sum(sizes)
         perm = tuple(range(n))
         while perm == tuple(range(n)):
-            perm = tuple(int(i) for i in rng.permutation(n))
-        out["M3"] = Variant("M3", _variant_case(case, "M3", np.eye(4), 1.0, perm), np.eye(4), 1.0, perm)
+            order = [(int(oi), [int(i) for i in rng.permutation(sizes[oi])]) for oi in rng.permutation(len(sizes))]
+            perm = tuple(int(starts[oi] + i) for oi, idx in order for i in idx)
+        out["M3"] = Variant("M3", _variant_case(case, "M3", np.eye(4), 1.0, order), np.eye(4), 1.0, perm)
     return out
 
 

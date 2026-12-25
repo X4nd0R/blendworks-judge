@@ -117,13 +117,14 @@ def not_applicable(ctx: Context) -> str | None:
     return None
 
 
-def fillet_op(ctx: Context):
-    ops = ctx.case.ops
-    if len(ops) != 1:
-        # docs/judge-design.md D-05: multi-op cases need a definition of the
-        # intermediate solid before F-checks can mean anything.
-        raise AnalysisError(f"F-checks support exactly one fillet op, case has {len(ops)}")
-    return ops[0]
+def fillet_groups(ctx: Context) -> list[tuple[float, object]]:
+    """Every requested edge with its radius, in case order.
+
+    docs/judge-design.md D-05 (settled): ``ops`` are radius groups of ONE
+    simultaneous fillet operation, not a sequence. All edges are located on
+    the base solid; an edge named in two groups is a case error.
+    """
+    return ctx.case.all_edges
 
 
 # ---- requested edges ------------------------------------------------------
@@ -187,9 +188,9 @@ def analyse_edge(base, located, radius: float, locator_index: int) -> RequestedE
 
 def requested_edges(ctx: Context) -> list[RequestedEdge]:
     def build():
-        op = fillet_op(ctx)
-        located = locate_all(ctx.base, op.edges, ctx.tol.locator_tol)
-        return [analyse_edge(ctx.base, le, op.radius, i) for i, le in enumerate(located)]
+        groups = fillet_groups(ctx)
+        located = locate_all(ctx.base, [loc for _, loc in groups], ctx.tol.locator_tol)
+        return [analyse_edge(ctx.base, le, r, i) for i, (le, (r, _)) in enumerate(zip(located, groups))]
 
     return ctx.memo("fillet.requested_edges", build)
 
@@ -267,7 +268,7 @@ __all__ = [
     "RequestedEdge",
     "angle_between",
     "classify",
-    "fillet_op",
+    "fillet_groups",
     "normals_at",
     "not_applicable",
     "requested_edges",

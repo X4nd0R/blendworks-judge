@@ -54,11 +54,20 @@ Open points:
 - Locator tangents must be unit length to 1e-9 (rejected, not normalised).
 - **Optional additions:** `expect.genus` (defaults to the base solid's genus), `expect.solids` (default 1), `seed`, `timeout_s`. The runner must ignore keys it doesn't use. **Decision needed:** OK to add these without bumping the runner contract?
 
-### D-05 Multiple ops per case (open)
+### D-05 Multiple ops per case (settled 2026-12-21: radius groups, no contract bump)
 
-The schema accepts a list of ops (spec shape). The Phase 1 checks support **exactly one fillet op** and return `error` otherwise: a second op's edges would be located on the first op's result, which the Judge doesn't have. Options: keep cases single-op, or have the runner emit intermediate results. Recommend single-op for Phase 1.
+**Decision:** `ops` are **radius groups of one simultaneous fillet operation**, not a sequence of operations. Every edge in every op is located on the base solid and filleted in the same operation, with its op's radius. This matches OCCT's `MakeFillet` (per-edge radii in one call). An edge named in two groups is a case error, and the F-checks report it as `error` ("two locators resolve to the same edge"). The contract stays at 1.
 
-**Consequence found in PR4:** the spec's `vertex_blend` family includes *mixed radii at a corner*, which a single op (one radius) can't express. Two ways out: (a) read `ops` as radius groups of **one simultaneous** fillet operation (OCCT's `MakeFillet` takes per-edge radii in one call), or (b) a contract change. The F-check analysis already carries a radius per edge, so (a) would be a small change on the Judge side. Until decided, that family can't be generated.
+What changed in the Judge:
+- `fillet_analysis.fillet_groups()` replaces the single-op guard. Requested edges are `case.all_edges` in case order, each carrying its own radius.
+- M3 shuffles the order of the groups *and* the edges within each group. Each edge stays in its own group. `Variant.permutation` maps variant edge *j* (in `all_edges` order) to original edge `permutation[j]`.
+- Tests cover:
+  - equal radii split across groups giving the same fillet as one group;
+  - stock OCCT mixed-radius corners at (4, 3, 2) and (4, 4, 2), passing V1–V4 and F1–F5;
+  - a wrong radius in one group, which fails F1;
+  - M1–M3 on a three-group case, with stock OCCT run on the materialized variants.
+
+This makes the "mixed radii at a corner" family generatable. It also makes **D-18 live**; see there.
 
 ### D-06 Constants that aren't in `tolerances.toml` (open)
 
@@ -114,11 +123,12 @@ Spec: "every edge shared by exactly 2 faces". We require every non-degenerate ed
 
 Per shell: `V − E + F − (L − F) = 2(1 − g)`, with `L` = number of wires (inner loops count) and degenerated edges excluded from `E`. Verified on box (g=0), sphere (poles), cylinder, torus (g=1), and a box with a through-hole (g=1). A non-integer or negative per-shell genus is a fail, never rounded. Expected genus = `expect.genus` if the case sets it, else the base solid's genus (a fillet never changes genus).
 
-### D-15 V4: volume by our own integrator (proposed; floor is open)
+### D-15 V4: volume by our own integrator (settled for now; follow-up below)
 
 - Solid count must equal `expect.solids` (default 1).
 - Volume comes from `judge/geom/integrals.py`: the divergence theorem, with each trimmed face's integral turned into a pcurve boundary integral by Green's theorem. Exact to ≤ 5e-16 relative on box, cylinder, cone, sphere, torus, constructed fillet and holed box, plain and rotated. No tessellation, no `BRepGProp`.
-- **Open:** "positive volume" is implemented as `V > volume_rel_tol × V_base` rather than `V > 0`, so a sliver of a result can't pass. That reuses the spec's `volume_rel_tol` for a second purpose. Confirm, or give V4 its own constant.
+- "Positive volume" is implemented as `V > volume_rel_tol × V_base` rather than `V > 0`, so a sliver of a result can't pass. That reuses the spec's `volume_rel_tol` for a second purpose.
+- **Decision (2026-12-21):** the borrowed tolerance is accepted for now. **Follow-up:** give the V4 floor its own named key in `tolerances.toml`, so it can be pinned separately from A1's `volume_rel_tol`. Per CLAUDE.md, that edit belongs to the Phase 1 calibration task. It goes on its own branch with measured justification and needs Xandor's approval, so it isn't done here. Until then the value equals `volume_rel_tol`.
 
 ## 4. Fillet geometry (F1–F5)
 
@@ -148,15 +158,28 @@ Resolution: an exact arc of radius `R + dr` checked against `R` has worst residu
 
 Untrimmed supports are used because the ball touches the support's *surface*. Near the ends of an edge, the trimmed support face may end before the contact line does.
 
-### D-18 F1 near edges of different radii (open)
+### D-18 F1 near edges of different radii (settled 2026-12-21: diagnostic only until O1)
 
-A face near edges with different `(r, s)` that fits none of them is reported as `unverified_mixed`, not `fail`. This is the corner patch of a mixed-radius vertex blend, which isn't a rolling-ball surface at all. Coverage still requires every edge to have *some* verified face. Today a single-op case can't produce this (D-05). Before mixed-radius cases exist, we need an independent test for corner patches (the SDF oracle O1 is the natural one).
+A face near edges with different `(r, s)` that fits none of them is reported as `unverified_mixed`, not `fail`. This is the corner patch of a mixed-radius vertex blend, which isn't a rolling-ball surface at all. Coverage still requires every edge to have *some* verified face.
 
-### D-19 F2: which seams are scored (proposed)
+Since D-05, mixed-radius cases exist, and stock OCCT's corner patch (a B-spline) lands here (`tests/test_fillet.py::test_stock_occt_mixed_radius_corner`). **So F1 doesn't measure that patch.** F2/F3 cover its seams, F4/F5 its surroundings, and V1–V4 validity, but nothing independent checks the patch surface itself.
+
+**Decision:** option (b). Such cases are **kept out of scoring** until the SDF oracle (O1) can check the corner patch independently. They still run every check, and their results are reported for diagnostics. They are kept out of pass rates and regressions.
+
+**Rule** (`judge/score/eligibility.py::scoring_eligibility`): a case is `diagnostic` when two requested edges with **different radii share a vertex** of the base solid. Otherwise it's `scored`.
+- Like `n/a`, this is decided from the case and the base only, never from a result.
+- It's slightly broader than the vertex-blend family by name. A tangent chain whose radius changes at a shared vertex has the same non-rolling-ball transition patch, so it's excluded for the same reason.
+- Mixed radii on edges that don't touch stay scored.
+
+The scorer (J2/J3) must call it.
+
+**Follow-up:** promote mixed-radius corners to scored once O1 lands (see §7).
+
+### D-19 F2: which seams are scored (settled 2026-12-21)
 
 - **Scored (contact seams):** a seam between a new face and a kept face that lies on a support surface of an edge the new face is attributed to. The angle between oriented outward normals (`atan2(|n1×n2|, n1·n2)`, at 65 interior points, each side's normal from *our* projection of the seam point onto that face) must be ≤ `angle_tol`. Every requested edge needs a checked tangent contact seam on **both** supports, otherwise F2 fails.
 - **Not scored:** a new face against a kept face that isn't a support, such as a fillet ending against an end face. Those seams aren't supposed to be tangent.
-- **Reported, not scored:** fillet–fillet seams. Rolling-ball corners (sphere patch against cylinders) are G1, but a two-edge mitre is not (stock OCCT and the exact geometry both meet at 90°). **Open:** score these once we can tell which seams *should* be smooth (e.g. tangent edge chains).
+- **Reported, not scored (decided):** fillet–fillet seams. Rolling-ball corners (sphere patch against cylinders) are G1, but a two-edge mitre is not (stock OCCT and the exact geometry both meet at 90°). **Open:** score these once we can tell which seams *should* be smooth (e.g. tangent edge chains).
 
 Resolution: a kink of `θ` at the front seam flips between `5e-5` (pass) and `2e-4` (fail).
 
@@ -181,14 +204,14 @@ Both parts must hold:
 
 (b) is the one that matters. It catches a token fillet (1e-3 where 4 was asked) that (a) misses, and a sharp edge that was split into pieces. For a convex fillet the true distance is exactly the gap. Any extra material removed nearby only increases it, so 0.5 is a margin against false fails, not a precision test (F1 does precision).
 
-### D-22 F5: nothing else changed (proposed; tolerance is open)
+### D-22 F5: nothing else changed (settled for now; follow-up below)
 
 - **(b)** Every kept result face must lie inside the trimmed base face(s) it sits on.
 - **(c)** Every base-face sample farther than `1.5 ×` the contact distance from all requested edges must lie on the result.
 
 Both use our trimmed distances, ≈400 samples per face, and must be ≤ `meta_tol`. Resolution: moving the far bottom face flips between 5e-6 and 2e-5.
 
-**Open:** the spec gives F5 no tolerance. We use `meta_tol` (1e-5, "geometric sameness" in M1–M3). Confirm, or add an `f5_tol` at calibration.
+The spec gives F5 no tolerance. We use `meta_tol` (1e-5, "geometric sameness" in M1–M3). **Decision (2026-12-21):** accepted for now. **Follow-up:** add a named F5 key to `tolerances.toml` so it can be pinned separately from `meta_tol`. As with D-15, that belongs to the calibration task on its own branch, with justification, approved by Xandor.
 
 ### D-23 Constants added in this PR (open, see D-06)
 
@@ -209,7 +232,7 @@ Stock OCCT (cadquery-ocp 8.0.1) passes V1–V4 and F1–F5 on every case tried, 
 - a 3-edge box corner (sphere patch);
 - two edges meeting at a corner (mitre).
 
-Nothing for the Failure Atlas yet. The F-checks' first real findings will come from the J2 generator's sweeps (near-infeasible radii, face consumption, mixed radii once D-05 is settled).
+Nothing for the Failure Atlas yet. The F-checks' first real findings will come from the J2 generator's sweeps (near-infeasible radii, face consumption). Stock OCCT also passes mixed-radius corners at (4, 3, 2) and (4, 4, 2) as radius groups (D-05), with the corner patch unchecked by F1 (D-18).
 
 ### D-25 Faster exact geometry (settled)
 
@@ -243,13 +266,13 @@ Each one is tested three ways that must agree:
 
 The cases are wedges at 60°, 90° and 120°, the 3-edge corner, and concave and convex circles. All agree to ≤ 2e-13 relative.
 
-**Spec note:** the spec's case example (§2) gives the 3-edge corner `analytic: null`. The equal-radius box corner does have the closed form above. Recommend the generator fill it in for that family.
+**Decision (2026-12-21):** the generator (J2) fills `analytic.volume_removed` for the **equal-radius 3-edge box corner** using `box_corner_volume_removed`. This applies when all three edges are in one radius group (or groups with equal radii), each edge is at least `r` long, and each edge's far end is a sharp box corner. Mixed-radius corners stay `analytic: null`. The `judge/generate` package doesn't exist yet, so this is a requirement on J2. The oracle function and its tests are already in place. The spec's §2 example (3-edge corner with `null`) is left as written; it's an example, not a rule.
 
 **Finding:** on prism-like families, A1 is the sharper radius test. A radius error of 1e-6·r changes the volume by 2e-6 relative, which fails A1, while F1 still passes it (4e-6 < `radius_tol` at r = 4). That's the checks complementing each other as intended. It isn't a reason to loosen or tighten either one.
 
-### D-27 A2 not implemented yet (open)
+### D-27 A2 not implemented yet (settled 2026-12-21)
 
-The schema accepts `analytic.area_delta`, but there is no A2 check in this series (the task listed A1 only). **Until A2 exists, the generator must not emit `area_delta`**, or scoring must treat a missing check as not-pass. `judge/geom/integrals.surface_area` already exists for it.
+The schema accepts `analytic.area_delta`, but there is no A2 check in this series (the task listed A1 only). **Decision: the generator must not emit `area_delta` until A2 exists.** J2 should enforce this with a test over every generated case. The schema still accepts the key (it's in the spec), so A2 can land without a schema change. `judge/geom/integrals.surface_area` already exists for it.
 
 ## 6. Metamorphic (M1–M3)
 
@@ -285,7 +308,7 @@ Resolution: a 2e-5 difference fails and 5e-6 passes, for M1 and for M2 (judged i
 
 Hausdorff by sampling is a lower bound on the true distance. Samples are ~1–2 mm apart on the test parts, so a defect narrower than that can slip between samples. F1–F5 cover each result individually; M1–M3 ask whether the runner is *consistent*, and a localized inconsistency the sampling misses would still have to pass F1–F5 in both runs. **Open:** density vs. runtime at calibration.
 
-### D-30 Pipeline contract for M-checks (open, for J3)
+### D-30 Pipeline contract for M-checks (deferred to J2, which owns the pipeline time caps)
 
 The pipeline must, per case:
 1. `materialize` each variant;
@@ -293,4 +316,17 @@ The pipeline must, per case:
 3. load the variant result (or `None` if the runner reported `failed` or produced nothing);
 4. pass the results to `Context.variants`.
 
-That's 3 extra runner invocations per multi-edge case (2 per single-edge case), so the corpus run costs roughly 3–4× the plain run. Budget that in `06_SERVER_PIPELINE.md`'s time caps.
+That's 3 extra runner invocations per multi-edge case (2 per single-edge case), so the corpus run costs roughly 3–4× the plain run. **Deferred to J2**, which owns the time caps in `06_SERVER_PIPELINE.md`.
+
+## 7. Follow-ups
+
+| Item | From | Owner / when |
+|---|---|---|
+| Named V4 volume-floor key in `tolerances.toml` (now borrows `volume_rel_tol`) | D-15 | Phase 1 calibration task, own branch, measured justification, Xandor approves |
+| Named F5 key in `tolerances.toml` (now borrows `meta_tol`) | D-22 | Same as above |
+| **Promote mixed-radius corners to scored once O1 lands** (drop the D-18 eligibility rule, or have O1 cover the patch first) | D-18 | When O1 is implemented |
+| Generator fills `volume_removed` for the equal-radius 3-edge box corner | D-26 | J2 |
+| Generator never emits `area_delta` until A2 exists (test over all generated cases) | D-27 | J2 |
+| Budget M1–M3 variant runs in the pipeline time caps | D-30 | J2 |
+| Scorer calls `scoring_eligibility` and reports diagnostic cases separately | D-18 | J2/J3 |
+

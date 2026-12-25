@@ -31,11 +31,11 @@ from fixtures.builders import (
     turned_locator,
     turned_part,
 )
-from fixtures.cases import context, fillet_case
+from fixtures.cases import context, fillet_case, groups_case
 from judge.brep import BrepModel, MalformedShapeError
 from judge.checks.base import ERROR, FAIL, NA, PASS, run_check
 from judge.checks.fillet_analysis import classify
-from occt_ref import occt_fillet
+from occt_ref import occt_fillet, occt_fillet_groups
 
 F = ["F1", "F2", "F3", "F4", "F5"]
 R = 4.0
@@ -250,11 +250,55 @@ def test_f_checks_are_na_for_infeasible_cases():
 CASE_DEPENDENT = ["F1", "F2", "F4", "F5"]  # F3 only looks at the result
 
 
-def test_f_checks_error_on_multi_op_cases():
+def test_same_edge_in_two_radius_groups_is_an_error():
+    """D-05: ops are radius groups of one fillet, so naming an edge twice is
+    contradictory."""
     res = run(filleted_box(R), n_ops=2)
     assert [res[c].status for c in CASE_DEPENDENT] == [ERROR] * 4
-    assert "exactly one fillet op" in res["F1"].message
+    assert "same edge" in res["F1"].message
     assert res["F3"].status == PASS
+
+
+# ---- radius groups (D-05) -------------------------------------------------------
+
+
+def run_groups(result, groups, base=None):
+    ctx = context(result, case=groups_case(groups), base_shape=base if base is not None else box())
+    return {c: run_check(c, ctx) for c in F}
+
+
+def test_equal_radius_split_across_groups_is_the_same_fillet():
+    locs = corner_locators()
+    res = run_groups(rounded_corner_box(R), [(R, locs[:2]), (R, locs[2:])])
+    assert statuses(res) == [PASS] * 5, {c: (r.status, r.message) for c, r in res.items()}
+
+
+@pytest.mark.parametrize("radii", [(4.0, 3.0, 2.0), (4.0, 4.0, 2.0)])
+def test_stock_occt_mixed_radius_corner(radii):
+    """Should pass, else a finding. The corner patch near edges of different
+    radii isn't a rolling-ball surface: F1 reports it as unverified_mixed
+    (D-18), it is not checked by F1. Every edge still needs its own
+    verified face."""
+    locs = corner_locators()
+    groups = {}
+    for r, l in zip(radii, locs):
+        groups.setdefault(r, []).append(l)
+    groups = list(groups.items())
+    res = run_groups(occt_fillet_groups(box(), groups), groups)
+    assert statuses(res) == [PASS] * 5, {c: (r.status, r.message) for c, r in res.items()}
+    assert len(res["F1"].measured["unverified_mixed"]) == 1
+    assert res["F1"].measured["edges_without_verified_face"] == []
+
+
+def test_wrong_radius_in_one_group_fails_f1():
+    """The result rounds all three edges at 4; the case asked for 3 on the
+    vertical edge. Its face is near edges of both radii, so it lands in
+    unverified_mixed rather than failed, but coverage still catches it:
+    the vertical edge has no verified face."""
+    locs = corner_locators()
+    res = run_groups(rounded_corner_box(R), [(R, locs[:2]), (3.0, locs[2:])])
+    assert res["F1"].status == FAIL
+    assert res["F1"].measured["edges_without_verified_face"] == [2]
 
 
 def test_f_checks_error_when_locator_does_not_resolve_on_base():
