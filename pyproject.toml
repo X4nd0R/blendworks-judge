@@ -1,0 +1,12 @@
+[project]
+name = "blendworks-judge"
+version = "0.1.0"
+description = "Independent test harness for fillet results (Blendworks)"
+requires-python = ">=3.12"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-m 'not corpus'"
+markers = [
+    "corpus: long corpus runs; opt in with `pytest -m corpus`",
+]

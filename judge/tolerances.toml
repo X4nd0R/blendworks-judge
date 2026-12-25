@@ -1,0 +1,11 @@
+# LOCKED. See docs/02_JUDGE_SPEC.md §6.
+# Starting values copied verbatim from the spec. They change only in the
+# Phase 1 calibration task, on a branch, with measured evidence, and with
+# Xandor's approval. Any change bumps the corpus MAJOR version.
+locator_tol = 1e-4   # mm, edge matching
+radius_tol  = 1e-5   # mm, F1
+angle_tol   = 1e-4   # radians, F2 (≈ 0.006°)
+seam_tol    = 1e-5   # mm, F3
+meta_tol    = 1e-5   # mm, M1–M3 (Hausdorff)
+sdf_tol     = 1e-4   # mm, O1 (SDF sampling noise is higher)
+volume_rel_tol = 1e-6
