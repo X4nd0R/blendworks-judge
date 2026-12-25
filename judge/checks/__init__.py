@@ -7,11 +7,11 @@ D-32. Which of them count toward a verdict is in judge/score/roles.py.
 scorer can't silently run a subset.
 """
 
-SPEC_IDS = ("V1", "V2", "V3", "V4", "V5", "F1", "F2", "F3", "F4", "F5", "F6", "A1", "M1", "M2", "M3")
+SPEC_IDS = ("V1", "V2", "V3", "V4", "V5", "F1", "F2", "F3", "F4", "F5", "F6", "F7", "A1", "M1", "M2", "M3")
 
 
 def all_checks():
-    from judge.checks import analytic, fillet, metamorphic, validity  # noqa: F401
+    from judge.checks import analytic, creases, fillet, metamorphic, validity  # noqa: F401
     from judge.checks.base import CHECKS
 
     return {k: CHECKS[k] for k in SPEC_IDS}

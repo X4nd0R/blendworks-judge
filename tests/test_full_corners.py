@@ -50,7 +50,7 @@ from occt_ref import occt_fillet
 
 all_checks()
 ROOT = Path(__file__).resolve().parents[1]
-CHECKS = ["V1", "V2", "V3", "V4", "V5", "F1", "F2", "F3", "F4", "F5", "F6", "A1"]
+CHECKS = ["V1", "V2", "V3", "V4", "V5", "F1", "F2", "F3", "F4", "F5", "F6", "F7", "A1"]
 R, RP = 4.0, 1.5
 L, W, H = BOX
 C = corner_locators()

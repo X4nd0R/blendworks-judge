@@ -144,7 +144,7 @@ Two edges meeting at a vertex are then within `2 × seam_tol` of each other. Tog
 
 **Spec.** `02_JUDGE_SPEC.md` §3A lists V1–V4. V5 needs a row there; that document is Xandor's.
 
-## 4. Fillet geometry (F1–F6)
+## 4. Fillet geometry (F1–F7)
 
 Shared set-up lives in `judge/checks/fillet_analysis.py`; the checks are in `judge/checks/fillet.py`.
 
@@ -228,7 +228,7 @@ The known-bad construction stays in `tests/` and in this file. `corpus/visible`,
 
 **Effect on the frozen stock cases.** One verdict moves: F2 on `rv-pyramid-apex-r1p5`, `pass` → `fail`. Stock's free-form apex patch meets the four cylinders at up to 2.9e-3 rad (29 × `angle_tol`), over tolerance on half the samples. The same angle comes out of the faces' pcurves with no projection involved, so it's in the surface. The case already failed F6 and F3.
 
-**Open: a crease inside one face.** F2 looks at edges of the result. A B-spline surface can have a crease along an interior knot line (C0), and then there's no edge to look at. I stitched two edge blends and their crease into one such face; F1 and F6 pass it. F2 doesn't pass it, but only because our projection gets stuck at the knot, which it now reports as `error` (D-35). Hiding *every* crease of a full corner that way takes several stitched faces, and I haven't built one. To close it: read the surface's C0 knot lines and score them like seams.
+**A crease inside one face** (closed by F7, D-36). F2 looks at edges of the result. A B-spline surface can have a crease along an interior knot line (C0), and then there's no edge to look at. I stitched two edge blends and their crease into one such face; F1 and F6 pass it. F2 doesn't pass it, but only because our projection gets stuck at the knot, which it now reports as `error` (D-35). Hiding *every* crease that way takes three stitched faces; that shape passed everything until F7.
 
 ### D-20 F3: all edges, at a shared parameter (proposed; stricter than "seams")
 
@@ -354,6 +354,51 @@ We didn't use review 2's suggestion of going on along the end tangent. It's righ
 **Effect on the frozen stock cases.** No verdict moves.
 
 **Still open.** Review 1's M3 (a patch with one side collapsed to a point) is a different failure of the same projection. Its strict xfail stays.
+
+### D-36 F7: no hidden creases (rule by Xandor, `02_JUDGE_SPEC.md`; method proposed 2026-12-25)
+
+**Problem.** F2 looks at the edges of the result. A crease inside a face has no edge. D-33 left this open, and it was worse than noted there: the exact box corner with its vertex blend missing, cut up so that all three creases lie inside faces and every edge is tangent, **passed every check we had**, F2 included. (F2's projection error only stops the version with one stitched face.)
+
+**What F7 measures.** Lines of constant u and constant v across each blend face. Along a line, over any stretch of it:
+
+`excess = Σ turning of the normal − Σ limit · length`, and the largest excess must stay within `angle_tol`.
+
+A sharp crease of angle *a* contributes *a* over no length. Smoothed over a band *w* it contributes *a* − limit·*w*. The sum doesn't care how many samples fall into the band, or whether any does.
+
+**Where the lines go** comes from the surface, not from a grid: each polynomial piece gets its own lines and points however narrow it is, the normal is taken on both sides of every knot line, every knot line is crossed all along its run inside the trimmed face, and the lines run up to the boundary. We evaluate B-splines ourselves (`judge/geom/bspline.py`, tested against OCCT). Where a face closes on itself, its two sides are compared along the closure; no other check looks there. A surface type whose pieces we can't read is an `error`.
+
+**The limit** is the larger principal curvature of the *ideal* blend at that place (`blend_math.blend_turning_rate`): 1/r across the blend, and whatever the bend of the edge asks for along it. It takes the edge, its supports, the radius and the position. The result's curvature isn't an input. On a boss of radius 0.25 with an r = 2 blend it rises to 4/mm, eight times 1/r, and the correct blend passes with an excess of 1e-7; against 1/r alone it would fail by more than a radian.
+- The limit is first taken as 1/r_max. Only stretches that fail that are measured against the real one, at every 8th point and in between by interpolation. A face only fails on points where the limit was computed, not interpolated.
+- A patch near no ideal edge blend (the ball in a corner) gets 1/r.
+- Points where rounding could tilt the normal by 1e-7 rad (a side collapsed to a point, pieces a few nm long) have no normal to offer. The walk steps over them, and what the normal does across them still counts.
+
+**F6 now samples every piece too.** F7 lets a band go once it is wider than about *a*/limit, so *a*·r on a straight edge. From there it's F6's job: a band in between two blends fits neither. But F6 used one uniform grid, about 0.8 mm apart on the test part, and passed bands that fell between its samples. It now adds points in each piece its grid steps over. This can only fail more. No frozen case moves.
+
+**Which bands are caught** (face-level fixture with a band of constant width, r = 2; crease angle at its steepest):
+
+| Crease | F7 | F6, uniform grid only | F6 now | Caught by neither |
+|---|---|---|---|---|
+| 90° | 0 to 6 mm (widest tried) | from 0.5 mm | from 1e-9 mm | none |
+| 0.5 rad | 0 to 6 mm (widest tried) | from 0.7 mm | from 1e-9 mm | none |
+| 0.02 rad | 0 to 0.03 mm (lets go at *a*·r = 0.04) | from 0.7 mm | from 0.01 mm | none |
+| 0.003 rad | 0 to 0.003 mm (0.006) | from 0.7 mm | from 0.03 mm | around 0.01 mm |
+| 0.0005 rad | 0 to 0.0003 mm (0.001) | from 1 mm | from 0.2 mm | 0.001 to 0.1 mm |
+
+- F6 never sees a sharp crease (band 0). That is F7's alone.
+- On the whole box corner (r = 4) F7 fails every band tried, 0 and 1e-12 to 5 mm. Those bands narrow to nothing at the tip, so that fixture says little about the wide end.
+
+**Open: very flat creases.** Below *a* ≈ √(8·`radius_tol`/r), 6 mrad at r = 2, there's a range of bands neither check fails. Such a result is within `radius_tol` of a correct blend everywhere and turns no faster than the ball, so by our tolerances it *is* one; the normal can still be off by *a*/2. The cause is that F6's rolling-ball family doesn't measure the normal's tilt *along* the edge (it enters F1's residual squared). Requiring the whole normal to be radial within `angle_tol` would close it. That changes what F6 demands of approximated blends, so it belongs with calibration.
+
+**What it doesn't excuse.** At a corner that isn't full (D-33), a crease between two blends can be right. Stored on an edge it is reported and not scored, as before. Stored inside a face it fails, because the spec says so without exception: a crease must be an edge.
+
+**Fixtures** (`tests/test_creases.py`, `tests/fixtures/one_face.py`, all written down from formulas):
+- Known-good: a correct corner with two blends and the ball patch in one face, tangent but only C0 as stored; a correct face with knots added up to full multiplicity; a blend closed on itself; the thin boss; a rim blend with r = 4.9 on a radius of 5; a free-form support.
+- Known-bad: the corner above with every crease hidden, sharp and smoothed; a single creased face with no solid around it (no F2 in play); a face with a crease at its own closure.
+- F2 still reports `error` on the correct one-face corner. That's review 1's M3 (projection next to a side collapsed to a point), unchanged.
+
+**Effect on the frozen stock cases.** `rv-pyramid-apex-r1p5` gets a new failure: its apex patch turns 0.74 rad/mm where the ball that belongs there turns 1/r = 0.667, excess 0.046 rad. It already failed F6, F2 and F3. The diagnostic `rv-lbracket-convex-concave-r2` fails F7 as well (1.54 rad within 0.065 mm). The rest pass; the closest is `rv-sliced-cylinder-r2`, 4.8e-5 rad against 1e-4. No other status moves.
+
+**Calibration note.** F7 borrows `angle_tol`. The excess adds up over a stretch, so an approximated blend that ripples uses up more of it than F2's pointwise angle does.
 
 ### D-23 Constants added in this PR (open, see D-06)
 
@@ -481,7 +526,8 @@ That's 3 extra runner invocations per multi-edge case (2 per single-edge case), 
 | Add V5 to `02_JUDGE_SPEC.md` §3A | D-31 | Xandor |
 | **Promote mixed-kind corners to scored once O1 lands** (O1 must cover the patch before the D-18 eligibility rule is dropped) | D-18 | When O1 is implemented |
 | Generator never emits `area_delta` until A2 exists (tested for `box_corner_3edge`; J2 extends it to every family) | D-27 | J2 |
-| Score creases inside a face (C0 knot lines of B-spline blends) like seams | D-33 | Open |
+| Named F7 key in `tolerances.toml` (now borrows `angle_tol`) | D-36 | Phase 1 calibration task |
+| F6: should the whole normal be radial within `angle_tol`, not only its part across the blend? | D-36 | Xandor, with calibration |
 | Budget M1–M3 variant runs in the pipeline time caps | D-30 | J2 |
 | Scorer calls `scoring_eligibility` and reports diagnostic cases separately | D-18 | J2/J3 |
 

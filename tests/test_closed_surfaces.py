@@ -30,7 +30,7 @@ from occt_ref import occt_fillet
 
 all_checks()
 R = 2.0
-IDS = ["V1", "V2", "V3", "V4", "V5", "F1", "F2", "F3", "F4", "F5", "F6"]
+IDS = ["V1", "V2", "V3", "V4", "V5", "F1", "F2", "F3", "F4", "F5", "F6", "F7"]
 
 
 def ctx_for(result):
