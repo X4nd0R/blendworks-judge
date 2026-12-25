@@ -25,6 +25,7 @@ from fixtures.builders import (
     rotation,
     rounded_corner_box,
     tilted_arc_box,
+    wedge_prism,
     transform_locator,
     transformed,
     turned_locator,
@@ -65,6 +66,8 @@ def _good():
         "concave_circle": dict(result=turned_part(concave_r=2.0), r=2.0, base=turned_part(), locs=(turned_locator("junction"),)),
         "convex_circle": dict(result=turned_part(convex_r=1.5), r=1.5, base=turned_part(), locs=(turned_locator("top"),)),
         "corner_3_edges": dict(result=rounded_corner_box(R), locs=corner_locators(), case_class="vertex_blend"),
+        "wedge_60": dict(result=wedge_prism(math.pi / 3, R), base=wedge_prism(math.pi / 3)),
+        "wedge_120": dict(result=wedge_prism(2 * math.pi / 3, R), base=wedge_prism(2 * math.pi / 3)),
     }
 
 
@@ -91,6 +94,10 @@ def test_analysis_reads_convexity_and_wedge_from_the_base():
     ctx = context(turned_part(concave_r=2.0), case=fillet_case(2.0, (turned_locator("junction"),)), base_shape=turned_part())
     (e,) = classify(ctx).edges
     assert e.convexity == -1 and np.allclose(e.alphas, math.pi / 2)
+    ctx = context(wedge_prism(math.pi / 3, R), case=fillet_case(R, (FRONT_TOP,)), base_shape=wedge_prism(math.pi / 3))
+    (e,) = classify(ctx).edges
+    assert e.convexity == 1 and np.allclose(e.alphas, math.pi / 3)
+    assert e.contact_distance == pytest.approx(R / math.tan(math.pi / 6))
 
 
 # ---- stock OCCT: should pass, else it's a finding (atlas/) ---------------------
@@ -102,6 +109,8 @@ OCCT_CASES = {
     "convex_circle": dict(base=turned_part(), r=1.5, locs=(turned_locator("top"),)),
     "corner_3_edges": dict(base=box(), r=R, locs=corner_locators(), case_class="vertex_blend"),
     "two_edges_mitre": dict(base=box(), r=R, locs=corner_locators()[:2], case_class="vertex_blend"),
+    "wedge_60": dict(base=wedge_prism(math.pi / 3), r=R, locs=(FRONT_TOP,)),
+    "wedge_120": dict(base=wedge_prism(2 * math.pi / 3), r=R, locs=(FRONT_TOP,)),
 }
 
 

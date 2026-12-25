@@ -36,9 +36,10 @@ class CheckResult:
 class Context:
     case: Case
     base: Any  # BrepModel of base.brep
-    result: Any  # BrepModel of result.brep
+    result: Any  # BrepModel of result.brep (None only for M-checks: the runner produced no result)
     tol: Tolerances
     cache: dict = field(default_factory=dict)
+    variants: dict = field(default_factory=dict)  # M-check id -> metamorphic.VariantRun
 
     def memo(self, key: str, fn: Callable[[], Any]):
         if key not in self.cache:

@@ -219,3 +219,78 @@ Two changes to the geometry code, both giving the same answers as before:
 
 Together these took a turned part from ≈11 s to ≈0.5 s.
 
+
+## 5. Analytic (A1)
+
+### D-26 `volume_removed` is signed; A1 compares our integrator with the closed form (proposed)
+
+`expect.analytic.volume_removed = V_base − V_result`. It is positive for convex edges (material removed) and **negative for concave edges** (material added). A1 passes when `|ΔV − expected| ≤ volume_rel_tol · |expected|`, with both volumes from `judge/geom/integrals.py`.
+- `n/a`: the case has no closed form, or its expected outcome isn't `success`.
+- `error`: the expected value is 0 (the relative tolerance is undefined).
+
+Closed forms (`judge/oracles/analytic.py`, pure math). With α the wedge angle on the ball's side:
+
+| Family | Formula |
+|---|---|
+| Straight edge, faces cut square at its ends | `r²(cot(α/2) − (π−α)/2) · L`, which is `r²(1 − π/4)·L` at 90° (spec) |
+| Equal-radius 3-edge box corner, far ends sharp | `r²(1 − π/4)(L₁ + L₂ + L₃ − 3r) + r³(1 − π/6)` |
+| Circular edge between faces of revolution | Pappus: `2π (ρ_edge + c(r, α)·b_ρ) · A(r, α)`, with `c` the spandrel centroid along the bisector |
+
+Each one is tested three ways that must agree:
+- the formula;
+- our integrator on a solid built **by construction**;
+- the same integrator on the **stock OCCT** fillet.
+
+The cases are wedges at 60°, 90° and 120°, the 3-edge corner, and concave and convex circles. All agree to ≤ 2e-13 relative.
+
+**Spec note:** the spec's case example (§2) gives the 3-edge corner `analytic: null`. The equal-radius box corner does have the closed form above. Recommend the generator fill it in for that family.
+
+**Finding:** on prism-like families, A1 is the sharper radius test. A radius error of 1e-6·r changes the volume by 2e-6 relative, which fails A1, while F1 still passes it (4e-6 < `radius_tol` at r = 4). That's the checks complementing each other as intended. It isn't a reason to loosen or tighten either one.
+
+### D-27 A2 not implemented yet (open)
+
+The schema accepts `analytic.area_delta`, but there is no A2 check in this series (the task listed A1 only). **Until A2 exists, the generator must not emit `area_delta`**, or scoring must treat a missing check as not-pass. `judge/geom/integrals.surface_area` already exists for it.
+
+## 6. Metamorphic (M1–M3)
+
+### D-28 Variants (proposed)
+
+`make_variants(case)` (`judge/checks/metamorphic.py`) is deterministic in `case.id`: the RNG is seeded from `sha256("blendworks-judge/<M>/<id>")`.
+- **M1:** a uniformly random rotation about the origin. It's rejected if any matrix entry has `|·| > 0.95` (nearly axis-aligned) or the angle is < 0.3 rad.
+- **M2:** a uniform scale factor `k ∈ [0.5, 4]`, rejected within 0.1 of a power of two in `log₂`. A dyadic `k` is exact in floating point and would hide scale bugs.
+- **M3:** a non-identity permutation of the locators. `n/a` for single-edge cases.
+
+The variant case transforms the locators (midpoint by the full map, tangent by the rotation) and scales the radius and the analytic expectations (`k³` for volume, `k²` for area). Its id gets a suffix (`-m1`, …). `materialize()` writes the variant's `case.json` and transformed `base.brep` for the runner.
+
+**Open:**
+- M1 is a pure rotation about the origin. Adding a translation would also test translation invariance cheaply.
+- M3 could also flip locator tangents (the locator ignores their sign).
+- Variants of hidden cases are hidden too (D-10). The pipeline must treat the `-mN` ids accordingly.
+
+### D-29 Comparison (proposed)
+
+Two-way Hausdorff distance between the original result and the variant result **mapped back into the original frame** (`judge/geom/hausdorff.py`). We sample:
+- every vertex;
+- ≈200 points per face (UV grid inside our trimming polygon);
+- 64 points per edge, evaluated on the curve.
+
+The distances are our exact trimmed distances. Pass if `h ≤ meta_tol`.
+- **M2 frame rule:** a defect of `e` in a variant that's `k` times larger shows up as `e/k` in the original frame, so M2 judges `h · max(1, k)`. In effect it measures in the larger frame.
+- **Outcome:**
+  - both runs produced no result → pass (consistent);
+  - exactly one did → fail;
+  - the variant wasn't run, or its transform doesn't match `make_variants(case)` → error.
+
+Resolution: a 2e-5 difference fails and 5e-6 passes, for M1 and for M2 (judged in the larger frame).
+
+Hausdorff by sampling is a lower bound on the true distance. Samples are ~1–2 mm apart on the test parts, so a defect narrower than that can slip between samples. F1–F5 cover each result individually; M1–M3 ask whether the runner is *consistent*, and a localized inconsistency the sampling misses would still have to pass F1–F5 in both runs. **Open:** density vs. runtime at calibration.
+
+### D-30 Pipeline contract for M-checks (open, for J3)
+
+The pipeline must, per case:
+1. `materialize` each variant;
+2. run the runner on it in the same sandbox as the original;
+3. load the variant result (or `None` if the runner reported `failed` or produced nothing);
+4. pass the results to `Context.variants`.
+
+That's 3 extra runner invocations per multi-edge case (2 per single-edge case), so the corpus run costs roughly 3–4× the plain run. Budget that in `06_SERVER_PIPELINE.md`'s time caps.
