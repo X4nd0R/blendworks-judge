@@ -370,7 +370,15 @@ Each one is tested three ways that must agree:
 
 The cases are wedges at 60°, 90° and 120°, the 3-edge corner, and concave and convex circles. All agree to ≤ 2e-13 relative.
 
-**Decision (2026-12-21):** the generator (J2) fills `analytic.volume_removed` for the **equal-radius 3-edge box corner** using `box_corner_volume_removed`. This applies when all three edges are in one radius group (or groups with equal radii), each edge is at least `r` long, and each edge's far end is a sharp box corner. Mixed-radius corners stay `analytic: null`. The `judge/generate` package doesn't exist yet, so this is a requirement on J2. The oracle function and its tests are already in place. The spec's §2 example (3-edge corner with `null`) is left as written; it's an example, not a rule.
+**Decision (2026-12-21):** the generator (J2) fills `analytic.volume_removed` for the **equal-radius 3-edge box corner** using `box_corner_volume_removed`. This applies when all three edges are in one radius group (or groups with equal radii), each edge is at least `r` long, and each edge's far end is a sharp box corner. Mixed-radius corners stay `analytic: null`. The spec's §2 example (3-edge corner with `null`) is left as written; it's an example, not a rule.
+
+**Done (2026-12-25; oracle review 2, N1).** `judge/generate/box_corner.py::box_corner_case` is the first family of the generator. Equal radii always get the closed form; there is no switch to leave it out. Unequal radii get `null`.
+- The formula's conditions hold by construction (a plain box, those three edges and no others), so nothing has to recognise them from a base.
+- **Radii at or above the smallest box dimension are refused** with an error, although the formula still holds at equality. A face is used up there and the expected outcome is undecided (review 1, M4). A case can't be generated without one.
+- Tested at all eight corners against stock OCCT, against the exact corner, and against a corner with its vertex blend missing, which A1 fails by more than 1 %. That shape now fails twice, for independent reasons: A1 by volume, F2 by tangency (D-33).
+- The base box comes from `judge/brep/build.py`, because only `judge/brep` may import OCP.
+
+J2 still owns the sweeps, the visible/hidden split and the other families. None of the frozen `rv-*` cases is of this family, so none gains an A1 value.
 
 **Finding:** on prism-like families, A1 is the sharper radius test. A radius error of 1e-6·r changes the volume by 2e-6 relative, which fails A1, while F1 still passes it (4e-6 < `radius_tol` at r = 4). That's the checks complementing each other as intended. It isn't a reason to loosen or tighten either one.
 
@@ -434,8 +442,7 @@ That's 3 extra runner invocations per multi-edge case (2 per single-edge case), 
 | Scorer uses `judge.score.roles.case_passes` (F1 reported, not scored) | D-32 | J2/J3 |
 | Add V5 to `02_JUDGE_SPEC.md` §3A | D-31 | Xandor |
 | **Promote mixed-kind corners to scored once O1 lands** (O1 must cover the patch before the D-18 eligibility rule is dropped) | D-18 | When O1 is implemented |
-| Generator fills `volume_removed` for the equal-radius 3-edge box corner | D-26 | J2 |
-| Generator never emits `area_delta` until A2 exists (test over all generated cases) | D-27 | J2 |
+| Generator never emits `area_delta` until A2 exists (tested for `box_corner_3edge`; J2 extends it to every family) | D-27 | J2 |
 | Score creases inside a face (C0 knot lines of B-spline blends) like seams | D-33 | Open |
 | Budget M1–M3 variant runs in the pipeline time caps | D-30 | J2 |
 | Scorer calls `scoring_eligibility` and reports diagnostic cases separately | D-18 | J2/J3 |
