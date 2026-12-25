@@ -99,6 +99,9 @@ Every check returns `pass | fail | error` plus measured values. A case passes on
 | F4 | **Fillet exists:** each requested edge is replaced. No sharp edge remains at a locator position |
 | F5 | **Nothing else changed:** faces far from filleted edges are geometrically unchanged versus the base |
 | F6 | **Constant-radius tangent blend (scored):** cross-sections are circular arcs of radius *r*, tangent to both support faces, within tolerance (1e-5 mm until calibrated). Rolling-ball and edge-normal sections are both accepted, but each blend face must fit one family throughout |
+| F7 | **No hidden creases (scored):** the surface normal is continuous inside every blend face, within `angle_tol`. A crease buried in a single face fails, and so does one smoothed over a band too narrow for a correct blend of that radius on that base. The limit comes from the case and base only, never from the result |
+
+**Used-up support faces:** when the correct fillets exactly use up a support face, no contact seam is left on it. The fillets must then meet each other tangentially where the face was, and F2 scores that seam. If the fillets would overlap past that point, that seam is reported, not scored, for now. Which situation applies is decided from the case and base only.
 
 **Scoring eligibility:** whether a case is scored or diagnostic is decided from the case and base only. Corners with mixed radii or mixed convexity stay diagnostic until O1 can verify them.
 
@@ -189,7 +192,7 @@ Hidden cases contribute **only** per-class totals and the regression count. No I
 ## 9. Phase 1 deliverables (definition of done)
 
 1. Case loader + geometric edge locator, unit-tested
-2. Checks V1–V5, F1–F6, A1, M1–M3, O1 implemented, each with known-good and known-bad fixtures
+2. Checks V1–V5, F1–F7, A1, M1–M3, O1 implemented, each with known-good and known-bad fixtures
 3. Generator for all Phase 1 families; ≥ 2,000 cases total
 4. Tolerances calibrated and locked
 5. Baseline run against the stock runner (from the Kernel Lab's `baseline` tag)
